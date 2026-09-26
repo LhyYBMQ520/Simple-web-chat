@@ -124,6 +124,8 @@ app.post('/api/account/verify', (req, res) => {
     res.status(401).json({ error: '账号签名验证失败或请求过于频繁' });
     return;
   }
+  // 新建或已有账号登录都会更新账号表，通知管理端刷新
+  adminService.notifyAdmins('accounts');
   res.json({ success: true, ...result });
 });
 
@@ -152,6 +154,7 @@ app.post('/api/account/profile', (req, res) => {
           client.ws.send(JSON.stringify({ type: 'profile', profile: updatedProfile }));
         }
       }
+      adminService.notifyAdmins('accounts');
     }
   }
 
@@ -411,12 +414,16 @@ wss.on('connection', createConnectionHandler({
   uidService,
   dbService,
   storageService,
-  accountService
+  accountService,
+  adminRegister: (token, ws) => adminService.registerAdminSocket(token, ws),
+  adminNotify: topic => adminService.notifyAdmins(topic)
 }));
 
 const cleanupTimer = setInterval(() => {
   uidService.cleanupExpiredUIDs((uid) => {
     dbService.deleteAllSessionDBsForUID(uid);
+    adminService.notifyAdmins('uids');
+    adminService.notifyAdmins('chats');
   });
 }, 1 * 60 * 1000);
 

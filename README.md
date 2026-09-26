@@ -386,7 +386,7 @@ Simple-web-chat/
 - **文件上传校验**：前后端双重校验文件大小，限制值由 `MAX_FILE_SIZE` 环境变量统一控制，通过 `/js/config.js` 动态注入前端
 - **动态前端配置**：`/js/config.js` 由服务端动态生成并禁用缓存，向浏览器注入 `MAX_FILE_SIZE`、WebRTC ICE 服务器及 TURN 可用状态
 - **WebRTC 信令转发**：支持通话请求、接受、拒绝、挂断、媒体状态、ICE 重启、SDP 和 ICE 候选等信令，服务端纯转发 + 详细日志（媒体降级、ICE 重启请求、ICE 候选类型/协议、SDP 协商阶段）
-- **管理员服务**：独立的 `admin-service.ts` 处理管理后台业务；管理员密钥与普通永久账号完全隔离，使用 `crypto.timingSafeEqual` 比对；登录限流 + 失败锁定；管理令牌仅存内存，有效期 2 小时，重启即失效；敏感操作（登录失败、账号增删改、禁用/启用、撤销凭证、删除消息/会话库、强制过期 UID、查看聊天明文）写入 `db/admin/admin-logs.db` 操作日志；管理员删除账号会连带清理其会话数据库和关联 R2 文件；管理员查看/删除消息和删除整个会话数据库时，服务端会通过 `messageDeleted` / `chatDeleted` 消息通知双方在线客户端即时刷新界面
+- **管理员服务**：独立的 `admin-service.ts` 处理管理后台业务；管理员密钥与普通永久账号完全隔离，使用 `crypto.timingSafeEqual` 比对；登录限流 + 失败锁定；管理令牌仅存内存，有效期 2 小时，重启即失效；敏感操作（登录失败、账号增删改、禁用/启用、撤销凭证、删除消息/会话库、强制过期 UID、查看聊天明文）写入 `db/admin/admin-logs.db` 操作日志；管理员删除账号会连带清理其会话数据库和关联 R2 文件；管理员查看/删除消息和删除整个会话数据库时，服务端会通过 `messageDeleted` / `chatDeleted` 消息通知双方在线客户端即时刷新界面；管理后台通过 `adminBind` WebSocket 通道接收 `adminRefresh` 推送（账号创建/变更、消息增删、游客 UID 变化、在线连接变化、操作日志追加），各页签实时刷新，另以 30 秒轮询兜底
 
 ### 前端实现
 
@@ -620,7 +620,7 @@ DELETE /api/admin/chats/:uid1/:uid2          # 删除整份会话数据库（联
 POST /api/admin/cleanup/run                  # 手动触发游客过期清理
 
 GET  /api/admin/uids                         # 当前内存中的游客 UID 列表
-POST /api/admin/uids/:uid/expire             # 强制过期游客 UID（删除聊天库并断开连接）
+POST /api/admin/uids/:uid/expire             # 强制过期游客 UID（删除聊天库并断开连接，该 UID 被封锁直到服务重启）
 
 GET  /api/admin/online                       # 在线连接列表（UID、类型、当前会话、IP、连接时长）
 GET  /api/admin/stats                        # 系统统计（账号数、会话库大小、在线数、运行时长等）
@@ -628,6 +628,8 @@ GET  /api/admin/logs?page&size               # 操作日志
 ```
 
 高危接口（删除账号、删除会话库、删除消息、强制过期 UID）会同步向在线客户端推送 `messageDeleted` / `chatDeleted` 事件，使双端界面即时刷新。
+
+管理后台登录后还会建立一条 `adminBind` WebSocket 连接，服务端在数据变更时下发 `{type: "adminRefresh", topic: "accounts|chats|uids|monitor|logs"}`，页面按主题静默刷新当前页签（30 秒轮询兜底）。绑定失败返回 `adminBindResult` 并断开。
 
 ## 📅 未来计划
 

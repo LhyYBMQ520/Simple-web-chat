@@ -35,10 +35,13 @@ export interface ConnectionHandlerDeps {
   dbService: SessionDBService;
   storageService: StorageService;
   accountService: AccountService;
+  adminRegister: (token: string, ws: WebSocket) => boolean;
+  adminNotify: (topic: 'accounts' | 'chats' | 'uids' | 'monitor' | 'logs') => void;
 }
 
 type WSMessage =
   | { type: 'ping'; clientTime?: unknown }
+  | { type: 'adminBind'; token?: unknown }
   | { type: 'bind'; uid: string; authToken?: string }
   | { type: 'syncConversations'; conversations?: unknown }
   | { type: 'updateConversation'; peerId?: unknown; remark?: unknown; lastMessageTime?: unknown }
@@ -62,7 +65,7 @@ type WSMessage =
   | { type: 'callAnswer'; to: string; sdp: unknown }
   | { type: 'iceCandidate'; to: string; candidate: unknown };
 
-export function createConnectionHandler({ clients, broadcastOnline, uidService, dbService, storageService, accountService }: ConnectionHandlerDeps) {
+export function createConnectionHandler({ clients, broadcastOnline, uidService, dbService, storageService, accountService, adminRegister, adminNotify }: ConnectionHandlerDeps) {
   return (ws: WebSocket, req: IncomingMessage): void => {
     let uid: string | undefined;
 
@@ -81,6 +84,13 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
             clientTime: Number.isFinite(clientTime) ? clientTime : null,
             serverTime: Date.now()
           }));
+          return;
+        }
+
+        if (msg.type === 'adminBind') {
+          const token = typeof msg.token === 'string' ? msg.token : '';
+          const ok = adminRegister(token, ws);
+          ws.send(JSON.stringify({ type: 'adminBindResult', success: ok }));
           return;
         }
 
@@ -110,6 +120,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
               }
             }
             broadcastOnline();
+            adminNotify('monitor');
             return;
           }
           const uidStatus = uidService.registerUID(uid);
@@ -146,6 +157,8 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
 
           console.log(`[绑定成功] UID: ${uid} | 状态: ${uidStatus.status} | 剩余: ${Math.floor(uidStatus.ttl / 1000)}秒 | IP: ${ip}`);
           broadcastOnline();
+          adminNotify('monitor');
+          adminNotify('uids');
         }
 
         const peerId = 'to' in msg && typeof msg.to === 'string'
@@ -355,6 +368,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
           if (target && !uidService.isUIDExpired(msg.to) && target.ws.readyState === WebSocket.OPEN) {
             target.ws.send(JSON.stringify({ type: 'msg', message: messagePayload }));
           }
+          adminNotify('chats');
         }
 
         if (msg.type === 'file_message') {
@@ -436,6 +450,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
           if (target && !uidService.isUIDExpired(msg.to) && target.ws.readyState === WebSocket.OPEN) {
             target.ws.send(JSON.stringify({ type: 'msg', message: messagePayload }));
           }
+          adminNotify('chats');
         }
 
         if (msg.type === 'editMessage') {
@@ -498,6 +513,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
           if (target && !uidService.isUIDExpired(msg.to) && target.ws.readyState === WebSocket.OPEN) {
             target.ws.send(eventPayload);
           }
+          adminNotify('chats');
 
         }
 
@@ -554,6 +570,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
           if (target && !uidService.isUIDExpired(msg.to) && target.ws.readyState === WebSocket.OPEN) {
             target.ws.send(eventPayload);
           }
+          adminNotify('chats');
 
         }
 
@@ -629,6 +646,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
         clients.delete(uid);
         cleanupCallTracking(uid, clients);
         broadcastOnline();
+        adminNotify('monitor');
       }
     });
   };

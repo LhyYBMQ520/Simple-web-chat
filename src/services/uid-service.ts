@@ -24,9 +24,16 @@ export interface UIDService {
 
 export function createUIDService(): UIDService {
   const uids = new Map<string, UIDRecord>();
+  // 被管理员强制过期的 UID 封锁名单：
+  // 防止被踢客户端重连时将同一 UID 当作"新 UID"重新注册而获得新的 24 小时
+  const blockedUIDs = new Set<string>();
 
   function registerUID(uid: string): UIDRegisterResult {
     const now = Date.now();
+
+    if (blockedUIDs.has(uid)) {
+      return { valid: false, ttl: 0, status: 'expired' };
+    }
 
     if (!uids.has(uid)) {
       uids.set(uid, {
@@ -69,7 +76,12 @@ export function createUIDService(): UIDService {
 
   function forceExpireUID(uid: string): boolean {
     if (uid.startsWith('p_')) return false;
-    return uids.delete(uid);
+    const removed = uids.delete(uid);
+    if (removed) {
+      // 加入封锁名单，防止被踢客户端自动重连时重新注册同一个 UID
+      blockedUIDs.add(uid);
+    }
+    return removed;
   }
 
   function cleanupExpiredUIDs(deleteAllSessionDBsForUID?: (uid: string) => void): void {
@@ -81,6 +93,9 @@ export function createUIDService(): UIDService {
     expiredUIDs.forEach(uid => {
       deleteAllSessionDBsForUID?.(uid);
       uids.delete(uid);
+      // 自然过期后同样禁止以此 UID 重新注册获得新的 24 小时；
+      // 前端检测到过期会生成新 UID，不影响正常使用
+      blockedUIDs.add(uid);
     });
 
     if (expiredUIDs.length > 0) {

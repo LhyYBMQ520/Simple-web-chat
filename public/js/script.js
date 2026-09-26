@@ -1013,6 +1013,16 @@
       updateSendButtonState();
     };
 
+    // 触摸为主要输入方式的设备（手机/平板）返回 true。
+    // 优先用 pointer: coarse；旧浏览器回退到 touch 事件检测。
+    // 桌面浏览器无论怎么缩放窗口，pointer 都是 fine，Enter 始终直接发送。
+    const isTouchPrimaryInput = () => {
+      if (typeof window.matchMedia === 'function') {
+        return window.matchMedia('(pointer: coarse)').matches;
+      }
+      return 'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
+    };
+
     msgInput.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         if (quotedMessage !== null) {
@@ -1040,8 +1050,9 @@
         return;
       }
 
-      // 移动端：Enter 仅换行，不发送
-      if (window.innerWidth <= 768) {
+      // 触摸输入设备（手机/平板）：Enter 仅换行，不发送。
+      // 用输入方式而非窗口宽度判断，桌面浏览器缩放窗口不会改变 Enter 行为。
+      if (isTouchPrimaryInput()) {
         e.preventDefault();
         insertNewline();
         return;

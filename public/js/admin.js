@@ -75,6 +75,8 @@
     $('adminAppView').style.display = 'none';
     $('adminLoginView').style.display = 'flex';
     stopMonitorRefresh();
+    stopUptimeTick();
+    disconnectAdminWS();
     const err = $('adminLoginError');
     if (errorText) {
       err.textContent = errorText;
@@ -88,6 +90,70 @@
     $('adminLoginView').style.display = 'none';
     $('adminAppView').style.display = 'flex';
     switchView(state.view);
+    connectAdminWS();
+  }
+
+  // ===== 管理端 WS：接收服务端 adminRefresh 推送，实现实时刷新 =====
+
+  let adminWS = null;
+  let adminWSRetry = null;
+
+  function connectAdminWS() {
+    if (!state.token) return;
+    if (adminWS && (adminWS.readyState === WebSocket.OPEN || adminWS.readyState === WebSocket.CONNECTING)) return;
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}`);
+    adminWS = ws;
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: 'adminBind', token: state.token }));
+    };
+    ws.onmessage = event => {
+      let d;
+      try { d = JSON.parse(event.data); } catch { return; }
+      if (d.type === 'adminBindResult') {
+        if (!d.success) {
+          ws.close();
+          showLogin('管理员会话已失效，请重新登录');
+        }
+        return;
+      }
+      if (d.type !== 'adminRefresh') return;
+      if (state.view === 'monitor' || topicTargetsView(d.topic, state.view)) {
+        refreshCurrentView(true);
+      }
+    };
+    ws.onclose = () => {
+      if (adminWS === ws) adminWS = null;
+      if (state.token) {
+        clearTimeout(adminWSRetry);
+        adminWSRetry = setTimeout(connectAdminWS, 3000);
+      }
+    };
+    ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
+  }
+
+  function disconnectAdminWS() {
+    clearTimeout(adminWSRetry);
+    if (adminWS) {
+      try { adminWS.close(); } catch { /* ignore */ }
+      adminWS = null;
+    }
+  }
+
+  function topicTargetsView(topic, view) {
+    // topic 与页签同名（accounts/chats/uids/logs）；monitor 单独判断
+    return topic === view;
+  }
+
+  function refreshCurrentView(silent) {
+    if (state.view === 'accounts') loadAccounts(null, silent);
+    else if (state.view === 'chats') {
+      if (state.msgs) openMessages(state.msgs.uid1, state.msgs.uid2, state.msgs.page, silent);
+      else loadChats(null, silent);
+    }
+    else if (state.view === 'uids') loadUIDs(silent);
+    else if (state.view === 'monitor') loadMonitor();
+    else if (state.view === 'logs') loadLogs(null, silent);
   }
 
   function stopMonitorRefresh() {
@@ -95,6 +161,12 @@
       clearInterval(state.monitorTimer);
       state.monitorTimer = null;
     }
+  }
+
+  // WS 推送为主，30 秒定时轮询仅作为断线期间的兜底
+  function startViewRefresh() {
+    stopMonitorRefresh();
+    state.monitorTimer = setInterval(() => refreshCurrentView(true), 30 * 1000);
   }
 
   function switchView(view) {
@@ -106,14 +178,9 @@
     document.querySelectorAll('.admin-view').forEach(section => {
       section.style.display = section.id === `adminView-${view}` ? 'block' : 'none';
     });
-    if (view === 'accounts') loadAccounts();
-    if (view === 'chats') loadChats();
-    if (view === 'uids') loadUIDs();
-    if (view === 'monitor') {
-      loadMonitor();
-      state.monitorTimer = setInterval(loadMonitor, 30 * 1000);
-    }
-    if (view === 'logs') loadLogs();
+    if (view === 'monitor') startUptimeTick(); else stopUptimeTick();
+    refreshCurrentView(false);
+    startViewRefresh();
   }
 
   // ===== 表格与分页辅助 =====
@@ -167,7 +234,7 @@
 
   // ===== 账号管理 =====
 
-  async function loadAccounts(page) {
+  async function loadAccounts(page, silent) {
     if (page) state.accounts.page = page;
     state.accounts.q = $('accountSearchInput').value.trim();
     state.accounts.status = $('accountStatusFilter').value;
@@ -196,7 +263,7 @@
         btn.onclick = () => onAccountAction(btn.dataset.act, btn.dataset.id);
       });
     } catch (err) {
-      if (err.message !== 'unauthorized') toast(err.message);
+      if (err.message !== 'unauthorized' && !silent) toast(err.message);
     }
   }
 
@@ -337,7 +404,7 @@
 
   // ===== 聊天数据 =====
 
-  async function loadChats(page) {
+  async function loadChats(page, silent) {
     if (page) state.chats.page = page;
     try {
       const data = await api(`/api/admin/chats?type=${state.chats.type}&page=${state.chats.page}&size=${PAGE_SIZE}`);
@@ -361,7 +428,7 @@
         };
       });
     } catch (err) {
-      if (err.message !== 'unauthorized') toast(err.message);
+      if (err.message !== 'unauthorized' && !silent) toast(err.message);
     }
   }
 
@@ -395,7 +462,7 @@
     return escapeHtml(text.length > 80 ? `${text.slice(0, 80)}…` : text);
   }
 
-  async function openMessages(uid1, uid2, page) {
+  async function openMessages(uid1, uid2, page, silent) {
     state.msgs = { uid1, uid2, page };
     try {
       const data = await api(`/api/admin/chats/messages?uid1=${encodeURIComponent(uid1)}&uid2=${encodeURIComponent(uid2)}&page=${page}&size=${PAGE_SIZE}`);
@@ -426,13 +493,13 @@
         };
       });
     } catch (err) {
-      if (err.message !== 'unauthorized') toast(err.message);
+      if (err.message !== 'unauthorized' && !silent) toast(err.message);
     }
   }
 
   // ===== 游客 UID =====
 
-  async function loadUIDs() {
+  async function loadUIDs(silent) {
     try {
       const data = await api('/api/admin/uids');
       const now = Date.now();
@@ -461,11 +528,36 @@
         };
       });
     } catch (err) {
-      if (err.message !== 'unauthorized') toast(err.message);
+      if (err.message !== 'unauthorized' && !silent) toast(err.message);
     }
   }
 
   // ===== 在线与统计 =====
+
+  // 运行时长本地秒针：以最近一次拉取的 uptime 为基准在终端递增，
+  // 不需要向服务端发请求就能实时显示
+  let uptimeBase = 0;
+  let uptimeFetchedAt = 0;
+  let uptimeTimer = null;
+
+  function tickUptime() {
+    const el = $('statsCards') && $('statsCards').querySelector('[data-key="uptime"] .value');
+    if (!el) return;
+    const elapsedSec = Math.floor((Date.now() - uptimeFetchedAt) / 1000);
+    el.textContent = fmtDuration((uptimeBase + elapsedSec) * 1000);
+  }
+
+  function startUptimeTick() {
+    stopUptimeTick();
+    uptimeTimer = setInterval(tickUptime, 500);
+  }
+
+  function stopUptimeTick() {
+    if (uptimeTimer) {
+      clearInterval(uptimeTimer);
+      uptimeTimer = null;
+    }
+  }
 
   async function loadMonitor() {
     try {
@@ -473,6 +565,8 @@
         api('/api/admin/stats'),
         api('/api/admin/online')
       ]);
+      uptimeBase = Number(stats.uptime) || 0;
+      uptimeFetchedAt = Date.now();
       $('statsCards').innerHTML = [
         ['账号总数', stats.accountTotal],
         ['禁用账号', stats.accountDisabled],
@@ -481,9 +575,9 @@
         ['游客会话库', `${stats.guestChatDBCount} 个 / ${fmtBytes(stats.guestChatDBBytes)}`],
         ['账号会话库', `${stats.accountChatDBCount} 个 / ${fmtBytes(stats.accountChatDBBytes)}`],
         ['对象存储', stats.storageConfigured ? '已配置' : '未配置'],
-        ['运行时长', fmtDuration((Number(stats.uptime) || 0) * 1000)]
-      ].map(([label, value]) =>
-        `<div class="admin-stat-card"><div class="label">${escapeHtml(label)}</div><div class="value">${escapeHtml(value)}</div></div>`
+        ['运行时长', fmtDuration(uptimeBase * 1000), 'uptime']
+      ].map(([label, value, key]) =>
+        `<div class="admin-stat-card"${key ? ` data-key="${key}"` : ''}><div class="label">${escapeHtml(label)}</div><div class="value">${escapeHtml(value)}</div></div>`
       ).join('');
 
       const rows = online.list.map(o =>
@@ -504,7 +598,7 @@
 
   // ===== 操作日志 =====
 
-  async function loadLogs(page) {
+  async function loadLogs(page, silent) {
     if (page) state.logs.page = page;
     try {
       const data = await api(`/api/admin/logs?page=${state.logs.page}&size=${PAGE_SIZE}`);
@@ -518,7 +612,7 @@
       renderTable($('logTable'), ['时间', 'IP', '操作', '对象', '详情'], rows, '暂无日志');
       renderPager($('logPager'), data.total, state.logs.page, p => loadLogs(p));
     } catch (err) {
-      if (err.message !== 'unauthorized') toast(err.message);
+      if (err.message !== 'unauthorized' && !silent) toast(err.message);
     }
   }
 

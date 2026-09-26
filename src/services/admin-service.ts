@@ -77,6 +77,8 @@ export interface AdminServiceDeps {
   storageService: StorageService;
 }
 
+export type AdminRefreshTopic = 'accounts' | 'chats' | 'uids' | 'monitor' | 'logs';
+
 export interface AdminService {
   isConfigured(): boolean;
   login(secret: string, ip: string): { token: string; expiresAt: number } | null;
@@ -103,6 +105,8 @@ export interface AdminService {
   expireGuestUID(uid: string, ip: string): boolean;
   getOnlineClients(): { uid: string; identityType: string; activeChat: string | null; connectedAt: number; ip: string }[];
   getStats(): Record<string, unknown>;
+  registerAdminSocket(token: string, ws: WebSocket): boolean;
+  notifyAdmins(topic: AdminRefreshTopic): void;
   close(): void;
 }
 
@@ -196,6 +200,23 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
   const tokens = new Map<string, TokenRecord>();
   const loginRateLimits = new Map<string, RateLimitEntry>();
   const loginFailures = new Map<string, FailureEntry>();
+  const adminSockets = new Set<WebSocket>();
+
+  function notifyAdmins(topic: AdminRefreshTopic): void {
+    const data = JSON.stringify({ type: 'adminRefresh', topic });
+    for (const ws of adminSockets) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(data);
+      }
+    }
+  }
+
+  function registerAdminSocket(token: string, ws: WebSocket): boolean {
+    if (!verifyToken(token)) return false;
+    adminSockets.add(ws);
+    ws.on('close', () => adminSockets.delete(ws));
+    return true;
+  }
 
   function logAction(ip: string, action: string, target: string | null, detail?: unknown): void {
     const detailText = detail === undefined || detail === null
@@ -205,6 +226,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
         : JSON.stringify(detail);
     logDB.prepare('INSERT INTO admin_logs (time, ip, action, target, detail) VALUES (?, ?, ?, ?, ?)')
       .run(Date.now(), ip, action, target, detailText);
+    notifyAdmins('logs');
   }
 
   function isConfigured(): boolean {
@@ -330,6 +352,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
 
   function setDisplayName(accountId: string, displayName: string | null): boolean {
     const result = accountsDB.prepare('UPDATE accounts SET display_name=? WHERE id=?').run(displayName, accountId);
+    if (result.changes > 0) notifyAdmins('accounts');
     return result.changes > 0;
   }
 
@@ -341,6 +364,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
       kickOnlineClient(accountId);
       broadcastOnline();
     }
+    notifyAdmins('accounts');
     return true;
   }
 
@@ -348,6 +372,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
     const client = clients.get(uid);
     if (client && client.ws.readyState === WebSocket.OPEN) {
       client.ws.close();
+      notifyAdmins('monitor');
     }
   }
 
@@ -363,6 +388,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
     if (changes > 0) {
       kickOnlineClient(accountId);
       broadcastOnline();
+      notifyAdmins('accounts');
     }
     return changes;
   }
@@ -395,6 +421,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
 
     kickOnlineClient(accountId);
     broadcastOnline();
+    notifyAdmins('accounts');
     return { deletedChats: chatFiles.length, deletedFiles };
   }
 
@@ -450,6 +477,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
     }
 
     pushToPair(uid1, uid2, { type: 'messageDeleted', uid1, uid2, messageId });
+    notifyAdmins('chats');
     logAction(ip, 'message.delete', `${uid1},${uid2}#${messageId}`, { fileKey: row.file_key });
     return true;
   }
@@ -479,6 +507,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
       .run(uid1, uid2, uid2, uid1);
 
     pushToPair(uid1, uid2, { type: 'chatDeleted', uid1, uid2 });
+    notifyAdmins('chats');
     logAction(ip, 'chat.delete', `${uid1},${uid2}`, { fileCount: fileKeys.length, deletedFiles });
     return { deletedFiles };
   }
@@ -516,6 +545,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
     dbService.deleteAllSessionDBsForUID(uid);
     kickOnlineClient(uid);
     broadcastOnline();
+    notifyAdmins('uids');
     logAction(ip, 'uid.expire', uid);
     return true;
   }
@@ -596,6 +626,8 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
     expireGuestUID,
     getOnlineClients,
     getStats,
+    registerAdminSocket,
+    notifyAdmins,
     close: () => { clearInterval(cleanupTimer); logDB.close(); accountsDB.close(); sessionsDB.close(); }
   };
 }
