@@ -17,6 +17,8 @@ export interface UIDService {
   registerUID(uid: string): UIDRegisterResult;
   isUIDExpired(uid: string): boolean;
   getUIDInfo(uid: string): UIDRecord | null;
+  listUIDs(): { uid: string; createdAt: number; expiresAt: number }[];
+  forceExpireUID(uid: string): boolean;
   cleanupExpiredUIDs(deleteAllSessionDBsForUID?: (uid: string) => void): void;
 }
 
@@ -57,6 +59,19 @@ export function createUIDService(): UIDService {
     return uids.get(uid) || null;
   }
 
+  function listUIDs(): { uid: string; createdAt: number; expiresAt: number }[] {
+    return Array.from(uids.entries()).map(([uid, data]) => ({
+      uid,
+      createdAt: data.createdAt,
+      expiresAt: data.expiresAt
+    }));
+  }
+
+  function forceExpireUID(uid: string): boolean {
+    if (uid.startsWith('p_')) return false;
+    return uids.delete(uid);
+  }
+
   function cleanupExpiredUIDs(deleteAllSessionDBsForUID?: (uid: string) => void): void {
     const now = Date.now();
     const expiredUIDs = Array.from(uids.entries())
@@ -77,6 +92,8 @@ export function createUIDService(): UIDService {
     registerUID,
     isUIDExpired,
     getUIDInfo,
+    listUIDs,
+    forceExpireUID,
     cleanupExpiredUIDs
   };
 }

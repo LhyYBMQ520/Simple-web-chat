@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 128x128" type="image/x-icon">
+  <link rel="stylesheet" type="text/css" href="fontawesome-free-7.2.0-web/css/all.min.css?v=202608240324">
+  <link rel="stylesheet" href="css/admin.css?v=202609251237">
+  <title>L Chat 管理后台</title>
+</head>
+<body>
+  <!-- 登录页 -->
+  <div id="adminLoginView" class="admin-login-view">
+    <form id="adminLoginForm" class="admin-login-card">
+      <h1><i class="fa-solid fa-shield-halved"></i> L Chat 管理后台</h1>
+      <p class="admin-login-hint">请输入 ADMIN_SECRET 完成登录，令牌 2 小时内有效。</p>
+      <input id="adminSecretInput" type="password" autocomplete="off" placeholder="管理员密钥" required>
+      <button type="submit"><i class="fa-solid fa-right-to-bracket"></i> 登录</button>
+      <p id="adminLoginError" class="admin-login-error" style="display:none;"></p>
+    </form>
+  </div>
+
+  <!-- 主界面 -->
+  <div id="adminAppView" class="admin-app" style="display:none;">
+    <aside class="admin-sidebar">
+      <div class="admin-brand"><i class="fa-solid fa-shield-halved"></i> 管理后台</div>
+      <nav class="admin-nav">
+        <button class="admin-nav-item active" data-view="accounts"><i class="fa-solid fa-users"></i> 账号管理</button>
+        <button class="admin-nav-item" data-view="chats"><i class="fa-solid fa-comments"></i> 聊天数据</button>
+        <button class="admin-nav-item" data-view="uids"><i class="fa-solid fa-user-clock"></i> 游客 UID</button>
+        <button class="admin-nav-item" data-view="monitor"><i class="fa-solid fa-gauge-high"></i> 在线与统计</button>
+        <button class="admin-nav-item" data-view="logs"><i class="fa-solid fa-clipboard-list"></i> 操作日志</button>
+      </nav>
+      <button id="adminLogoutBtn" class="admin-logout"><i class="fa-solid fa-right-from-bracket"></i> 退出登录</button>
+    </aside>
+    <main class="admin-main">
+      <!-- 账号管理 -->
+      <section id="adminView-accounts" class="admin-view">
+        <div class="admin-view-header">
+          <h2>账号管理</h2>
+          <div class="admin-toolbar">
+            <input id="accountSearchInput" type="search" placeholder="按 ID / 昵称搜索">
+            <select id="accountStatusFilter">
+              <option value="all">全部状态</option>
+              <option value="active">正常</option>
+              <option value="disabled">已禁用</option>
+            </select>
+            <button id="accountSearchBtn"><i class="fa-solid fa-magnifying-glass"></i> 查询</button>
+          </div>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table" id="accountTable"></table>
+        </div>
+        <div class="admin-pager" id="accountPager"></div>
+      </section>
+
+      <!-- 聊天数据 -->
+      <section id="adminView-chats" class="admin-view" style="display:none;">
+        <div class="admin-view-header">
+          <h2>聊天数据</h2>
+          <div class="admin-toolbar">
+            <div class="admin-tabs">
+              <button class="admin-tab active" data-type="guest">游客会话库</button>
+              <button class="admin-tab" data-type="account">永久账号会话库</button>
+            </div>
+            <button id="guestCleanupBtn"><i class="fa-solid fa-broom"></i> 手动触发清理</button>
+          </div>
+        </div>
+        <div class="admin-table-wrap" id="chatListWrap">
+          <table class="admin-table" id="chatTable"></table>
+        </div>
+        <div class="admin-pager" id="chatPager"></div>
+        <div id="chatMessagesWrap" style="display:none;">
+          <div class="admin-toolbar" style="margin-top:16px;">
+            <button id="chatMessagesBackBtn"><i class="fa-solid fa-arrow-left"></i> 返回列表</button>
+            <span id="chatMessagesTitle" class="admin-muted"></span>
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table" id="chatMessageTable"></table>
+          </div>
+          <div class="admin-pager" id="chatMessagePager"></div>
+        </div>
+      </section>
+
+      <!-- 游客 UID -->
+      <section id="adminView-uids" class="admin-view" style="display:none;">
+        <div class="admin-view-header">
+          <h2>游客 UID</h2>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table" id="uidTable"></table>
+        </div>
+      </section>
+
+      <!-- 在线与统计 -->
+      <section id="adminView-monitor" class="admin-view" style="display:none;">
+        <div class="admin-view-header">
+          <h2>在线与统计</h2>
+          <span class="admin-muted">每 30 秒自动刷新</span>
+        </div>
+        <div class="admin-stats" id="statsCards"></div>
+        <div class="admin-table-wrap">
+          <table class="admin-table" id="onlineTable"></table>
+        </div>
+      </section>
+
+      <!-- 操作日志 -->
+      <section id="adminView-logs" class="admin-view" style="display:none;">
+        <div class="admin-view-header">
+          <h2>操作日志</h2>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table" id="logTable"></table>
+        </div>
+        <div class="admin-pager" id="logPager"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="js/admin.js?v=202609251237"></script>
+</body>
+</html>

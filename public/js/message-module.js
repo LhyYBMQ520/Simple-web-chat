@@ -424,11 +424,19 @@
       list.forEach(item => handleMessagePatch(item));
     }
 
+    function handleMessageDeleted(messageId) {
+      const id = Number(messageId);
+      if (!Number.isInteger(id) || id <= 0) return;
+      const row = document.querySelector(`.msg-row[data-message-id="${id}"]`);
+      if (row) row.remove();
+    }
+
     return {
       renderHistoryMessages,
       handleIncomingRealtimeMessage,
       handleMessagePatch,
-      handleMessagesRead
+      handleMessagesRead,
+      handleMessageDeleted
     };
   }
 

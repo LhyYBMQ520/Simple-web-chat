@@ -409,6 +409,34 @@
     messageModule.handleMessagePatch(d.message);
   }
 
+  function handleMessageDeleted(d) {
+    const peer = d.uid1 === state.myId ? d.uid2 : d.uid1;
+    if (peer === state.current) {
+      messageModule.handleMessageDeleted(d.messageId);
+    }
+  }
+
+  function handleChatDeleted(d) {
+    const peer = d.uid1 === state.myId ? d.uid2 : d.uid1;
+    if (!peer) return;
+    if (state.sessions.includes(peer)) {
+      state.sessions = state.sessions.filter(item => item !== peer);
+      appStateModule.persistSessions(state);
+      render();
+    }
+    delete state.unreadCount[peer];
+    if (state.current === peer) {
+      state.current = null;
+      wsModule.syncActiveChatState();
+      document.getElementById('title').innerText = '请选择会话';
+      document.getElementById('msgBox').innerHTML = '';
+      document.querySelector('.input-bar').style.display = 'none';
+      if (window.innerWidth <= 768) {
+        backToSessions();
+      }
+    }
+  }
+
   function handleMessagesRead(d) {
     messageModule.handleMessagesRead(d.messages || []);
   }
@@ -611,6 +639,8 @@
       onHistory: handleHistory,
       onMsg: handleMsg,
       onMessagePatched: handleMessagePatched,
+      onMessageDeleted: handleMessageDeleted,
+      onChatDeleted: handleChatDeleted,
       onMessagesRead: handleMessagesRead,
       onOnline: handleOnline,
       onConnectionStateChange: handleConnectionStateChange,

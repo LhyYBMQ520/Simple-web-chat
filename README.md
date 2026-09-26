@@ -27,6 +27,7 @@
 - **📱 响应式设计**：适配桌面端和移动端布局（尽量吧。。。移动端的不确定性太多了），并针对窄屏调整会话与输入交互
 - **📞 音视频通话**：基于 WebRTC 的实时语音、视频和屏幕共享（浏览器支持时可共享系统音频）；Android 浏览器优先使用本机 Screensharing App （暂时不开源）的 WebRTC 屏幕源，系统音频经 PCM WebSocket 和 AudioWorklet 接入，网页继续采集麦克风；原生源不可用时回退浏览器屏幕采集，屏幕源停止时保留通话并降级为语音；支持静音、摄像头开关、前后摄像头切换、可用音频输出选择、连接模式显示、强制 TURN 中继、RTT 延迟及网络切换后的 ICE restart
 - **⚙️ 核心功能零配置**：不配置 R2 或 TURN 也能使用文字聊天；文件传输和复杂网络下的通话中继需另行配置
+- **🛡️ 管理员面板**：配置 `ADMIN_SECRET` 后访问 `/admin`，支持账号查询/改昵称/禁用/启用/删除、会话库查看与删除、游客 UID 强制过期、在线监控与操作日志，与主聊天界面完全分离
 
 ## 🛠️ 技术栈
 
@@ -149,6 +150,19 @@ TURN_CREDENTIAL=your-password
 ```
 
 `TURN_SERVER_URLS` 支持使用分号、逗号或空格分隔多个 `turn:` / `turns:` 地址，建议同时配置 UDP 和 TCP 地址。配置完成后重启服务并刷新网页，通话菜单中的“中继”开关才会可用。
+
+#### 5. 配置管理员面板（可选）
+
+在 `.env` 中设置管理员密钥后，访问 `http://localhost:21451/admin` 可打开管理后台：
+
+```env
+ADMIN_SECRET=please-change-me
+```
+
+- 请使用足够强度的随机串（如 `openssl rand -hex 32`），不要外泄
+- 未设置 `ADMIN_SECRET` 时 `/api/admin/*` 全部返回 503，不影响主聊天功能
+- 管理员令牌仅保存在服务端内存，有效期 2 小时，服务重启后需重新登录
+- 管理后台可查看聊天明文，请勿向不可信人员泄露密钥
 
 ---
 
@@ -296,7 +310,7 @@ pnpm typecheck      # 仅检查 TypeScript 类型，不产出文件
 ```text
 Simple-web-chat/
 ├── server.ts                       # Express + WebSocket 入口及 HTTP API
-├── .env.example                    # R2、上传限制和 TURN 配置模板
+├── .env.example                    # R2、上传限制、TURN 和管理员配置模板
 ├── package.json                    # 依赖与运行脚本
 ├── pnpm-lock.yaml                  # pnpm 锁文件
 ├── package-lock.json               # npm 锁文件
@@ -307,26 +321,31 @@ Simple-web-chat/
 │   ├── guest-chats/                # 游客与游客之间的聊天数据库
 │   ├── account-chats/              # 永久账号之间的聊天数据库
 │   ├── accounts/                   # 永久账号公钥与账号资料
-│   └── sessions/                   # 永久账号登录会话
+│   ├── sessions/                   # 永久账号登录会话
+│   └── admin/                      # 管理员操作日志
 ├── src/                            # 服务端 TypeScript 模块
 │   ├── config/
-│   │   ├── constants.ts            # 路径、存储和 TURN 等配置
+│   │   ├── constants.ts            # 路径、存储、TURN 和管理员等配置
 │   │   └── webrtc-config.ts        # STUN/TURN ICE 服务器配置
 │   ├── services/
 │   │   ├── account-service.ts      # 永久账号、公钥认证与登录会话
 │   │   ├── session-db-service.ts   # 会话数据库与消息持久化
 │   │   ├── uid-service.ts          # UID 生命周期
+│   │   ├── admin-service.ts        # 管理员认证、操作日志与管理功能
 │   │   └── storage-service.ts      # R2/S3 预签名 URL
 │   └── ws/
 │       ├── connection-handler.ts   # WebSocket 消息路由
 │       └── signaling-handler.ts    # WebRTC 信令转发
 └── public/                         # 前端静态资源
     ├── index.html                  # SPA 页面
+    ├── admin.html                  # 管理后台页面（与主界面分离）
     ├── css/
-    │   └── style.css               # 全局样式
+    │   ├── style.css               # 全局样式
+    │   └── admin.css               # 管理后台样式
     ├── js/
     │   ├── app-state.js             # 前端状态
     │   ├── account-module.js         # 永久账号密钥、认证、凭据导入导出与昵称管理
+    │   ├── admin.js                 # 管理后台逻辑
     │   ├── android-screen-source-module.js # Android 本机 WebRTC 屏幕源
     │   ├── android-pcm-worklet.js   # Android 系统音频 PCM AudioWorklet
     │   ├── uid-module.js            # UID 生成与展示
@@ -367,6 +386,7 @@ Simple-web-chat/
 - **文件上传校验**：前后端双重校验文件大小，限制值由 `MAX_FILE_SIZE` 环境变量统一控制，通过 `/js/config.js` 动态注入前端
 - **动态前端配置**：`/js/config.js` 由服务端动态生成并禁用缓存，向浏览器注入 `MAX_FILE_SIZE`、WebRTC ICE 服务器及 TURN 可用状态
 - **WebRTC 信令转发**：支持通话请求、接受、拒绝、挂断、媒体状态、ICE 重启、SDP 和 ICE 候选等信令，服务端纯转发 + 详细日志（媒体降级、ICE 重启请求、ICE 候选类型/协议、SDP 协商阶段）
+- **管理员服务**：独立的 `admin-service.ts` 处理管理后台业务；管理员密钥与普通永久账号完全隔离，使用 `crypto.timingSafeEqual` 比对；登录限流 + 失败锁定；管理令牌仅存内存，有效期 2 小时，重启即失效；敏感操作（登录失败、账号增删改、禁用/启用、撤销凭证、删除消息/会话库、强制过期 UID、查看聊天明文）写入 `db/admin/admin-logs.db` 操作日志；管理员删除账号会连带清理其会话数据库和关联 R2 文件；管理员查看/删除消息和删除整个会话数据库时，服务端会通过 `messageDeleted` / `chatDeleted` 消息通知双方在线客户端即时刷新界面
 
 ### 前端实现
 
@@ -576,6 +596,39 @@ POST /api/account/profile
 
 客户端使用 Web Crypto API 生成 ECDSA P-256 密钥对并签名 challenge。私钥不会发送到服务端；导出凭据使用用户设置的密码进行 AES-GCM 加密。清除浏览器网站数据后，需要通过导入凭据重新恢复账号。
 
+### 管理员 HTTP API
+
+管理后台接口全部要求 `Authorization: Bearer <adminToken>`（未配置 `ADMIN_SECRET` 时全部返回 503）：
+
+```text
+POST /api/admin/login
+请求：{ secret }
+响应：{ token, expiresAt }
+
+GET  /api/admin/accounts?page&size&q&status   # 账号列表（q 按 ID/昵称搜索，status: all|active|disabled）
+GET  /api/admin/accounts/:id                  # 账号详情（含会话凭证、会话列表、聊天库文件）
+POST /api/admin/accounts/:id/display-name     # 强制修改或清空昵称 { displayName|null }
+POST /api/admin/accounts/:id/disable          # 禁用账号（踢下线并清理凭证）
+POST /api/admin/accounts/:id/enable           # 启用账号
+POST /api/admin/accounts/:id/revoke-sessions  # 撤销全部或指定登录凭证
+DELETE /api/admin/accounts/:id                # 删除账号（连带清理聊天库与关联文件）
+
+GET  /api/admin/chats?type=guest|account&page&size   # 会话数据库列表
+GET  /api/admin/chats/messages?uid1&uid2&page&size   # 查看会话消息（明文，记录操作日志）
+DELETE /api/admin/chats/message              # 删除单条消息 { uid1, uid2, messageId }（联删关联文件）
+DELETE /api/admin/chats/:uid1/:uid2          # 删除整份会话数据库（联删关联文件）
+POST /api/admin/cleanup/run                  # 手动触发游客过期清理
+
+GET  /api/admin/uids                         # 当前内存中的游客 UID 列表
+POST /api/admin/uids/:uid/expire             # 强制过期游客 UID（删除聊天库并断开连接）
+
+GET  /api/admin/online                       # 在线连接列表（UID、类型、当前会话、IP、连接时长）
+GET  /api/admin/stats                        # 系统统计（账号数、会话库大小、在线数、运行时长等）
+GET  /api/admin/logs?page&size               # 操作日志
+```
+
+高危接口（删除账号、删除会话库、删除消息、强制过期 UID）会同步向在线客户端推送 `messageDeleted` / `chatDeleted` 事件，使双端界面即时刷新。
+
 ## 📅 未来计划
 
 - [ ] 添加端到端加密与隐私保护功能（暂缓）
@@ -590,7 +643,8 @@ POST /api/account/profile
 - 本应用面向演示与学习场景，虽然永久账号已经提供公钥 challenge-response 认证，并对 challenge/verify 接口做了 IP 限流、失败锁定和 IP 绑定校验，但当前仍没有端到端加密或完整的内容校验，不应直接用于敏感通信
 - 永久账号的私钥只保存在浏览器 IndexedDB；服务端无法替用户找回丢失的私钥。加密凭据文件应妥善保管，建议在新建账号后立即导出备份，导入密码不会上传到服务端
 - 临时 ID 是访问身份凭据；获得某个 ID 的人可能冒用该身份，24 小时过期机制只是生命周期控制，不构成隐私或身份安全保证
-- 聊天内容以明文存储在服务端 SQLite；WebRTC 媒体由浏览器加密传输，但信令与普通消息仍需依赖 HTTPS/WSS 保护传输链路
+- 聊天内容以明文存储在服务端 SQLite，且**管理员面板可以直接查看明文消息**（会记录操作日志）；WebRTC 媒体由浏览器加密传输，但信令与普通消息仍需依赖 HTTPS/WSS 保护传输链路
+- `ADMIN_SECRET` 是管理员面板唯一凭据，请使用高强度随机串并妥善保管；持有该密钥即可查看聊天明文、删除账号和消息，泄露后果远高于普通永久账号凭据
 - 若启用 R2 公开读取，拥有对象 URL 的人可能直接访问文件；生产环境应评估私有对象、鉴权下载、内容校验、CSP 和限流方案
 
 ## 📝 许可证

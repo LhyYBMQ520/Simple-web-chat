@@ -24,6 +24,7 @@ export const GUEST_CHAT_DB_DIR = path.join(DB_DIR, 'guest-chats');
 export const ACCOUNT_CHAT_DB_DIR = path.join(DB_DIR, 'account-chats');
 export const ACCOUNT_DB_DIR = path.join(DB_DIR, 'accounts');
 export const SESSION_DB_DIR = path.join(DB_DIR, 'sessions');
+export const ADMIN_DB_DIR = path.join(DB_DIR, 'admin');
 export const PUBLIC_DIR = path.join(PROJECT_ROOT, 'public');
 
 export const STORAGE_PROVIDER = process.env.STORAGE_PROVIDER || 'r2';
@@ -39,3 +40,6 @@ export const UPLOAD_URL_EXPIRY = parseInt(process.env.UPLOAD_URL_EXPIRY || '300'
 export const TURN_SERVER_URLS = process.env.TURN_SERVER_URLS || '';
 export const TURN_USERNAME = process.env.TURN_USERNAME || '';
 export const TURN_CREDENTIAL = process.env.TURN_CREDENTIAL || '';
+
+export const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
+export const ADMIN_TOKEN_TTL = 2 * 60 * 60 * 1000;

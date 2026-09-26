@@ -289,6 +289,16 @@
           return;
         }
 
+        if (d.type === 'messageDeleted') {
+          if (typeof handlers.onMessageDeleted === 'function') handlers.onMessageDeleted(d);
+          return;
+        }
+
+        if (d.type === 'chatDeleted') {
+          if (typeof handlers.onChatDeleted === 'function') handlers.onChatDeleted(d);
+          return;
+        }
+
         if (d.type === 'messagesRead') {
           handlers.onMessagesRead(d);
           return;

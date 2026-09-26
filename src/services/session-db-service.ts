@@ -43,8 +43,12 @@ export interface MessagePayload {
 
 export interface SessionDBService {
   getSessionDB(uid1: string, uid2: string): Database.Database;
+  openReadonlySessionDB(uid1: string, uid2: string): Database.Database | null;
+  collectFileKeys(uid1: string, uid2: string): string[];
   closeSessionDB(uid1: string, uid2: string): void;
   closeAllSessionDBs(): void;
+  deleteSessionDBFile(uid1: string, uid2: string): boolean;
+  listMessageFilesWithCount(dir: string): { file: string; uid1: string; uid2: string; size: number; mtime: number; count: number | null }[];
   deleteAllSessionDBsForUID(targetUID: string): void;
   cleanupOrphanedDBFiles(): void;
   toMessagePayload(row: MessageRow): MessagePayload;
@@ -153,6 +157,115 @@ export function createSessionDBService(): SessionDBService {
     sessionDBCache.clear();
   }
 
+  function openReadonlySessionDB(uid1: string, uid2: string): Database.Database | null {
+    const dbPath = getSessionDBPath(uid1, uid2);
+    if (!fs.existsSync(dbPath)) return null;
+    try {
+      return new Database(dbPath, { readonly: true, fileMustExist: true });
+    } catch (err) {
+      console.error('[只读打开] 失败:', dbPath, (err as Error).message);
+      return null;
+    }
+  }
+
+  function collectFileKeys(uid1: string, uid2: string): string[] {
+    const db = openReadonlySessionDB(uid1, uid2);
+    if (!db) return [];
+    try {
+      const rows = db.prepare("SELECT DISTINCT file_key FROM messages WHERE file_key IS NOT NULL AND file_key != ''").all() as { file_key: string }[];
+      return rows.map(row => row.file_key);
+    } catch {
+      return [];
+    } finally {
+      db.close();
+    }
+  }
+
+  function tryDeleteDBFile(filePath: string): void {
+    const tryDelete = (attempts = 5, delay = 100): void => {
+      setTimeout(() => {
+        try {
+          fs.unlinkSync(filePath);
+          console.log('[清理] 删除会话数据库:', path.basename(filePath));
+        } catch (err) {
+          const nodeErr = err as NodeJS.ErrnoException;
+          if (nodeErr.code === 'ENOENT') {
+            console.log('[清理] 文件已被清理:', path.basename(filePath));
+            return;
+          }
+
+          if (attempts > 1 && nodeErr.code === 'EBUSY') {
+            console.log(`[清理] 数据库被占用，${delay}ms 后重试... (${attempts - 1} 次尝试剩余) - ${path.basename(filePath)}`);
+            tryDelete(attempts - 1, delay * 2);
+          } else if (attempts > 1) {
+            console.log(`[清理] 删除失败 (${nodeErr.code}), ${delay}ms 后重试... (${attempts - 1} 次尝试剩余)`);
+            tryDelete(attempts - 1, delay * 2);
+          } else {
+            console.error('[清理] 删除数据库失败:', path.basename(filePath), nodeErr.message);
+          }
+        }
+      }, delay);
+    };
+
+    tryDelete();
+  }
+
+  function deleteSessionDBFile(uid1: string, uid2: string): boolean {
+    const dbPath = getSessionDBPath(uid1, uid2);
+    closeSessionDB(uid1, uid2);
+    if (!fs.existsSync(dbPath)) return false;
+    try {
+      fs.unlinkSync(dbPath);
+      console.log('[管理] 删除会话数据库:', path.basename(dbPath));
+      return true;
+    } catch (err) {
+      const nodeErr = err as NodeJS.ErrnoException;
+      if (nodeErr.code === 'ENOENT') return true;
+      console.warn(`[管理] 立即删除失败 (${nodeErr.code})，转入后台重试:`, path.basename(dbPath));
+      tryDeleteDBFile(dbPath);
+      return true;
+    }
+  }
+
+  function listMessageFilesWithCount(dir: string): { file: string; uid1: string; uid2: string; size: number; mtime: number; count: number | null }[] {
+    if (!fs.existsSync(dir)) return [];
+    const result: { file: string; uid1: string; uid2: string; size: number; mtime: number; count: number | null }[] = [];
+
+    for (const file of fs.readdirSync(dir)) {
+      if (!file.endsWith('.db')) continue;
+      const base = file.slice(0, -3);
+      const parts = base.split(',');
+      if (parts.length !== 2) continue;
+      const filePath = path.join(dir, file);
+
+      let size = 0;
+      let mtime = 0;
+      try {
+        const stat = fs.statSync(filePath);
+        size = stat.size;
+        mtime = stat.mtimeMs;
+      } catch {
+        continue;
+      }
+
+      let count: number | null = null;
+      let db: Database.Database | null = null;
+      try {
+        db = new Database(filePath, { readonly: true, fileMustExist: true });
+        const row = db.prepare('SELECT COUNT(*) AS count FROM messages').get() as { count: number };
+        count = row.count;
+      } catch {
+        count = null;
+      } finally {
+        try { db?.close(); } catch { /* ignore */ }
+      }
+
+      result.push({ file, uid1: parts[0], uid2: parts[1], size, mtime, count });
+    }
+
+    return result;
+  }
+
   function deleteAllSessionDBsForUID(targetUID: string): void {
     if (!fs.existsSync(DB_DIR)) {
       console.log('[清理] db 目录不存在');
@@ -171,35 +284,7 @@ export function createSessionDBService(): SessionDBService {
       if (uid1 === targetUID || uid2 === targetUID) {
         console.log(`[清理] 找到需要删除的数据库文件: ${file}`);
         closeSessionDB(uid1, uid2);
-
-        const filePath = path.join(GUEST_CHAT_DB_DIR, file);
-
-        const tryDelete = (attempts = 5, delay = 100): void => {
-          setTimeout(() => {
-            try {
-              fs.unlinkSync(filePath);
-              console.log('[清理] 删除会话数据库:', file);
-            } catch (err) {
-              const nodeErr = err as NodeJS.ErrnoException;
-              if (nodeErr.code === 'ENOENT') {
-                console.log('[清理] 文件已被清理:', file);
-                return;
-              }
-
-              if (attempts > 1 && nodeErr.code === 'EBUSY') {
-                console.log(`[清理] 数据库被占用，${delay}ms 后重试... (${attempts - 1} 次尝试剩余) - ${file}`);
-                tryDelete(attempts - 1, delay * 2);
-              } else if (attempts > 1) {
-                console.log(`[清理] 删除失败 (${nodeErr.code}), ${delay}ms 后重试... (${attempts - 1} 次尝试剩余)`);
-                tryDelete(attempts - 1, delay * 2);
-              } else {
-                console.error('[清理] 删除数据库失败:', file, nodeErr.message);
-              }
-            }
-          }, delay);
-        };
-
-        tryDelete();
+        tryDeleteDBFile(path.join(GUEST_CHAT_DB_DIR, file));
       }
     });
   }
@@ -314,8 +399,12 @@ export function createSessionDBService(): SessionDBService {
 
   return {
     getSessionDB,
+    openReadonlySessionDB,
+    collectFileKeys,
     closeSessionDB,
     closeAllSessionDBs,
+    deleteSessionDBFile,
+    listMessageFilesWithCount,
     deleteAllSessionDBsForUID,
     cleanupOrphanedDBFiles,
     toMessagePayload,

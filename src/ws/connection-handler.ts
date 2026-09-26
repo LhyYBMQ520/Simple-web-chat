@@ -24,6 +24,8 @@ export interface ClientInfo {
   activeChat: string | null;
   identityType: 'guest' | 'permanent';
   accountId?: string;
+  connectedAt: number;
+  ip?: string;
 }
 
 export interface ConnectionHandlerDeps {
@@ -90,7 +92,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
               ws.send(JSON.stringify({ type: 'bindResult', success: false, reason: 'account_auth_failed', message: '永久账号认证已失效，请重新登录' }));
               return;
             }
-            clients.set(uid, { ws, status: 'permanent', expiresAt: null, activeChat: null, identityType: 'permanent', accountId: uid });
+            clients.set(uid, { ws, status: 'permanent', expiresAt: null, activeChat: null, identityType: 'permanent', accountId: uid, connectedAt: Date.now(), ip });
             const profile = accountService.getAccount(uid);
             const conversations = accountService.getConversations(uid);
             ws.send(JSON.stringify({ type: 'bindResult', success: true, ttl: null, status: 'permanent', identityType: 'permanent', profile, conversations }));
@@ -129,7 +131,9 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
             status: uidStatus.status,
             expiresAt: uidInfo ? uidInfo.expiresAt : null,
             activeChat: null,
-            identityType: 'guest'
+            identityType: 'guest',
+            connectedAt: Date.now(),
+            ip
           });
 
           ws.send(JSON.stringify({

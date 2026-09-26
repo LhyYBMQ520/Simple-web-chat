@@ -9,6 +9,7 @@ import { createUIDService } from './src/services/uid-service.js';
 import { createSessionDBService } from './src/services/session-db-service.js';
 import { createStorageService } from './src/services/storage-service.js';
 import { createAccountService } from './src/services/account-service.js';
+import { createAdminService } from './src/services/admin-service.js';
 import { createConnectionHandler, type ClientInfo } from './src/ws/connection-handler.js';
 
 const app = express();
@@ -40,6 +41,13 @@ app.get('/', (_req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
 
+app.get('/admin', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.sendFile(path.join(PUBLIC_DIR, 'admin.html'));
+});
+
 app.use(express.static(PUBLIC_DIR));
 
 const clients = new Map<string, ClientInfo>();
@@ -47,8 +55,14 @@ const uidService = createUIDService();
 const dbService = createSessionDBService();
 const storageService = createStorageService();
 const accountService = createAccountService();
+const adminService = createAdminService({ clients, broadcastOnline, uidService, dbService, storageService });
 
 dbService.cleanupOrphanedDBFiles();
+
+function getClientIp(req: express.Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  return (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() || req.socket.remoteAddress || '';
+}
 
 app.get('/api/download', async (req, res) => {
   const { key: fileKey, name: fileName } = req.query;
@@ -81,9 +95,7 @@ app.post('/api/account/challenge', (req, res) => {
     res.status(400).json({ error: '公钥格式无效' });
     return;
   }
-  const forwarded = req.headers['x-forwarded-for'];
-  const ip = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() || req.socket.remoteAddress || '';
-  const result = accountService.createChallenge(publicKey, ip);
+  const result = accountService.createChallenge(publicKey, getClientIp(req));
   if (!result) {
     res.status(429).json({ error: '请求过于频繁，请稍后再试' });
     return;
@@ -107,9 +119,7 @@ app.post('/api/account/verify', (req, res) => {
     res.status(400).json({ error: '签名格式无效' });
     return;
   }
-  const forwarded = req.headers['x-forwarded-for'];
-  const ip = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() || req.socket.remoteAddress || '';
-  const result = accountService.verifyChallenge(publicKey, challengeId, signature, ip);
+  const result = accountService.verifyChallenge(publicKey, challengeId, signature, getClientIp(req));
   if (!result) {
     res.status(401).json({ error: '账号签名验证失败或请求过于频繁' });
     return;
@@ -192,6 +202,194 @@ app.post('/api/upload/presign', async (req, res) => {
   }
 });
 
+function adminUnavailable(res: express.Response): boolean {
+  if (!adminService.isConfigured()) {
+    res.status(503).json({ error: '管理员面板未配置，请设置 ADMIN_SECRET' });
+    return true;
+  }
+  return false;
+}
+
+function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  if (adminUnavailable(res)) return;
+  const auth = typeof req.headers['authorization'] === 'string' ? req.headers['authorization'] : '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  if (!adminService.verifyToken(token)) {
+    res.status(401).json({ error: '管理员认证已失效，请重新登录' });
+    return;
+  }
+  next();
+}
+
+function parsePaging(req: express.Request): { page: number; size: number } {
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const size = Math.min(100, Math.max(1, Number(req.query.size) || 20));
+  return { page, size };
+}
+
+app.post('/api/admin/login', (req, res) => {
+  if (adminUnavailable(res)) return;
+  const secret = typeof req.body?.secret === 'string' ? req.body.secret : '';
+  const ip = getClientIp(req);
+  const result = adminService.login(secret, ip);
+  if (!result) {
+    res.status(401).json({ error: '密钥错误或请求过于频繁' });
+    return;
+  }
+  res.json(result);
+});
+
+app.get('/api/admin/accounts', requireAdmin, (req, res) => {
+  const { page, size } = parsePaging(req);
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 64) : '';
+  const status = typeof req.query.status === 'string' && ['all', 'active', 'disabled'].includes(req.query.status) ? req.query.status : 'all';
+  res.json(adminService.listAccounts({ page, size, q, status }));
+});
+
+app.get('/api/admin/accounts/:id', requireAdmin, (req, res) => {
+  const detail = adminService.getAccountDetail(String(req.params.id));
+  if (!detail.account) {
+    res.status(404).json({ error: '账号不存在' });
+    return;
+  }
+  res.json(detail);
+});
+
+app.post('/api/admin/accounts/:id/display-name', requireAdmin, (req, res) => {
+  const accountId = String(req.params.id);
+  const displayName = req.body?.displayName === undefined || req.body?.displayName === null ? null : String(req.body.displayName).trim();
+  if (displayName !== null && (displayName.length < 1 || displayName.length > 20)) {
+    res.status(400).json({ error: '昵称长度必须为 1-20 个字符' });
+    return;
+  }
+  if (!adminService.setDisplayName(accountId, displayName)) {
+    res.status(404).json({ error: '账号不存在' });
+    return;
+  }
+  const profile = accountService.getAccount(accountId);
+  if (profile) {
+    for (const client of clients.values()) {
+      if (client.identityType === 'permanent' && client.ws.readyState === WebSocket.OPEN) {
+        client.ws.send(JSON.stringify({ type: 'profile', profile }));
+      }
+    }
+  }
+  adminService.logAction(getClientIp(req), 'account.set_alias', accountId, { displayName });
+  res.json({ success: true });
+});
+
+app.post('/api/admin/accounts/:id/disable', requireAdmin, (req, res) => {
+  const accountId = String(req.params.id);
+  if (!adminService.setDisabled(accountId, true)) {
+    res.status(404).json({ error: '账号不存在' });
+    return;
+  }
+  adminService.logAction(getClientIp(req), 'account.disable', accountId);
+  res.json({ success: true });
+});
+
+app.post('/api/admin/accounts/:id/enable', requireAdmin, (req, res) => {
+  const accountId = String(req.params.id);
+  if (!adminService.setDisabled(accountId, false)) {
+    res.status(404).json({ error: '账号不存在' });
+    return;
+  }
+  adminService.logAction(getClientIp(req), 'account.enable', accountId);
+  res.json({ success: true });
+});
+
+app.post('/api/admin/accounts/:id/revoke-sessions', requireAdmin, (req, res) => {
+  const accountId = String(req.params.id);
+  const tokenHash = typeof req.body?.tokenHash === 'string' ? req.body.tokenHash : undefined;
+  const changes = adminService.revokeSessions(accountId, tokenHash);
+  adminService.logAction(getClientIp(req), 'account.revoke_sessions', accountId, { changes });
+  res.json({ success: true, changes });
+});
+
+app.delete('/api/admin/accounts/:id', requireAdmin, async (req, res) => {
+  const accountId = String(req.params.id);
+  const result = await adminService.deleteAccount(accountId);
+  if (!result) {
+    res.status(404).json({ error: '账号不存在' });
+    return;
+  }
+  adminService.logAction(getClientIp(req), 'account.delete', accountId, result);
+  res.json({ success: true, ...result });
+});
+
+app.get('/api/admin/chats', requireAdmin, (req, res) => {
+  const { page, size } = parsePaging(req);
+  const type = req.query.type === 'account' ? 'account' : 'guest';
+  res.json(adminService.listChatDBs({ type, page, size }));
+});
+
+app.get('/api/admin/chats/messages', requireAdmin, (req, res) => {
+  const uid1 = typeof req.query.uid1 === 'string' ? req.query.uid1 : '';
+  const uid2 = typeof req.query.uid2 === 'string' ? req.query.uid2 : '';
+  if (!uid1 || !uid2) {
+    res.status(400).json({ error: '缺少 uid1 或 uid2' });
+    return;
+  }
+  const { page, size } = parsePaging(req);
+  adminService.logAction(getClientIp(req), 'messages.view', `${uid1},${uid2}`, { page });
+  res.json(adminService.getMessages(uid1, uid2, page, size));
+});
+
+app.delete('/api/admin/chats/message', requireAdmin, async (req, res) => {
+  const uid1 = typeof req.body?.uid1 === 'string' ? req.body.uid1 : '';
+  const uid2 = typeof req.body?.uid2 === 'string' ? req.body.uid2 : '';
+  const messageId = Number(req.body?.messageId);
+  if (!uid1 || !uid2 || !Number.isInteger(messageId) || messageId <= 0) {
+    res.status(400).json({ error: '参数无效' });
+    return;
+  }
+  const ok = await adminService.deleteMessage(uid1, uid2, messageId, getClientIp(req));
+  if (!ok) {
+    res.status(404).json({ error: '消息不存在' });
+    return;
+  }
+  res.json({ success: true });
+});
+
+app.delete('/api/admin/chats/:uid1/:uid2', requireAdmin, async (req, res) => {
+  const result = await adminService.deleteChatDB(String(req.params.uid1), String(req.params.uid2), getClientIp(req));
+  if (!result) {
+    res.status(404).json({ error: '会话不存在' });
+    return;
+  }
+  res.json({ success: true, ...result });
+});
+
+app.post('/api/admin/cleanup/run', requireAdmin, (req, res) => {
+  adminService.runGuestCleanup(getClientIp(req));
+  res.json({ success: true });
+});
+
+app.get('/api/admin/uids', requireAdmin, (_req, res) => {
+  res.json({ list: adminService.listGuestUIDs() });
+});
+
+app.post('/api/admin/uids/:uid/expire', requireAdmin, (req, res) => {
+  if (!adminService.expireGuestUID(String(req.params.uid), getClientIp(req))) {
+    res.status(404).json({ error: 'UID 不存在' });
+    return;
+  }
+  res.json({ success: true });
+});
+
+app.get('/api/admin/online', requireAdmin, (_req, res) => {
+  res.json({ list: adminService.getOnlineClients() });
+});
+
+app.get('/api/admin/stats', requireAdmin, (_req, res) => {
+  res.json(adminService.getStats());
+});
+
+app.get('/api/admin/logs', requireAdmin, (req, res) => {
+  const { page, size } = parsePaging(req);
+  res.json(adminService.getLogs(page, size));
+});
+
 function broadcastOnline(): void {
   const onlineList = Array.from(clients.keys());
 
@@ -240,6 +438,7 @@ function closeResources(): void {
   clearInterval(cleanupTimer);
   dbService.closeAllSessionDBs();
   accountService.close();
+  adminService.close();
 }
 
 process.on('exit', () => {
