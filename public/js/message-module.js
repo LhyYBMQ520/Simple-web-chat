@@ -481,6 +481,7 @@
     }
 
     return {
+      formatFileSize,
       renderHistoryMessages,
       handleIncomingRealtimeMessage,
       handleMessagePatch,

@@ -155,8 +155,13 @@
       const icon = document.createElement(item.preview ? 'img' : 'i');
       if (item.preview) { icon.src = item.preview; icon.alt = ''; }
       else icon.className = 'fa-solid fa-file';
-      const label = document.createElement('span');
-      label.textContent = label.title = item.file.name;
+      const details = document.createElement('div');
+      details.className = 'attachment-draft-details';
+      const name = document.createElement('span');
+      name.textContent = name.title = item.file.name;
+      const size = document.createElement('small');
+      size.textContent = messageModule.formatFileSize(item.file.size);
+      details.append(name, size);
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.title = '移除 ' + item.file.name;
@@ -164,7 +169,7 @@
       remove.textContent = '×';
       remove.disabled = item.sending;
       remove.onclick = () => { removePending(peer, item); renderPending(); };
-      card.append(icon, label, remove);
+      card.append(icon, details, remove);
       tray.appendChild(card);
     }
     updateSendButtonState?.();

@@ -530,6 +530,7 @@ button:hover {
 /* 聊天区域 */
 .chat {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: #f8fafc;
@@ -778,32 +779,79 @@ button:hover {
 
 .attachment-drafts:not([hidden]) {
   display: flex;
-  align-items: center;
+  flex: none;
   gap: 8px;
+  width: 100%;
   overflow-x: auto;
-  flex-shrink: 0;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 #f1f5f9;
   padding: 8px 15px;
   background: white;
   border-top: 1px solid #e2e8f0;
 }
 
 .attachment-draft {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: none;
-  max-width: min(240px, 85%);
-  padding: 5px 8px;
+  gap: 10px;
+  flex: 0 0 220px;
+  max-width: 85%;
+  padding: 8px 33px 8px 8px;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   background: #f8fafc;
-  font-size: 13px;
   color: #334155;
 }
 
-.attachment-draft img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
-.attachment-draft span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attachment-draft button { flex: none; padding: 4px 8px; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.attachment-draft > img,
+.attachment-draft > i {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  background: #e2e8f0;
+}
+
+.attachment-draft > img { object-fit: cover; }
+.attachment-draft > i { display: grid; place-items: center; color: #475569; font-size: 20px; }
+
+.attachment-draft-details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.attachment-draft-details span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-draft-details small { font-size: 12px; color: #475569; }
+
+.attachment-draft button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #94a3b8;
+  border-radius: 50%;
+  background: white;
+  color: #475569;
+  font-size: 16px;
+  line-height: 1;
+}
+
+@media (hover: hover) {
+  .attachment-draft button:hover:enabled { background: #fee2e2; border-color: #dc2626; color: #991b1b; }
+}
+
+.attachment-draft button:focus-visible { outline: 2px solid #2563eb; }
+.attachment-draft button:disabled { opacity: 0.5; cursor: default; }
 
 .input-bar {
   padding: 15px;
