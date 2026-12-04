@@ -391,12 +391,40 @@
       return row;
     }
 
-    function appendMessage(message, scroll) {
-      const box = document.getElementById('msgBox');
+    const viewport = document.getElementById('messageViewport');
+    const box = document.getElementById('msgBox');
+    const jumpButton = document.getElementById('jumpToBottom');
+    let followLatest = true;
+
+    function jumpToLatest() {
+      followLatest = true;
+      viewport.scrollTop = viewport.scrollHeight;
+      jumpButton.hidden = true;
+    }
+
+    function syncScrollButton() {
+      if (!viewport.clientHeight) return;
+      followLatest = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 24;
+      jumpButton.hidden = followLatest;
+    }
+
+    jumpButton.addEventListener('click', jumpToLatest);
+    viewport.addEventListener('scroll', syncScrollButton, { passive: true });
+    const layoutObserver = new ResizeObserver(() => {
+      if (followLatest) jumpToLatest();
+      else syncScrollButton();
+    });
+    layoutObserver.observe(box);
+    layoutObserver.observe(viewport);
+
+    function clearMessages() {
+      box.replaceChildren();
+      jumpToLatest();
+    }
+
+    function appendMessage(message) {
       box.appendChild(createMessageElement(message));
-      if (scroll !== false) {
-        box.scrollTop = box.scrollHeight;
-      }
+      if (followLatest) jumpToLatest();
     }
 
     function upsertMessageInCurrentView(message) {
@@ -419,8 +447,7 @@
     }
 
     function renderHistoryMessages(list) {
-      const box = document.getElementById('msgBox');
-      box.innerHTML = '';
+      box.replaceChildren();
 
       const fragment = document.createDocumentFragment();
       list.forEach(item => {
@@ -430,7 +457,8 @@
       });
 
       box.appendChild(fragment);
-      box.scrollTop = box.scrollHeight;
+      if (followLatest) jumpToLatest();
+      else syncScrollButton();
     }
 
     function handleIncomingRealtimeMessage(data) {
@@ -482,6 +510,7 @@
 
     return {
       formatFileSize,
+      clearMessages,
       renderHistoryMessages,
       handleIncomingRealtimeMessage,
       handleMessagePatch,

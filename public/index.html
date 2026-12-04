@@ -14,7 +14,7 @@
       document.fonts.load("16px 'Noto Color Emoji'");
     }
   </script>
-  <link rel="stylesheet" href="css/style.css?v=202612041948">
+  <link rel="stylesheet" href="css/style.css?v=202612042024">
   <title>L Chat</title>
 </head>
 
@@ -94,7 +94,14 @@
       <div class="chat-header" id="title">
         <i class="fa-solid fa-message"></i> 请选择会话
       </div>
-      <div class="messages" id="msgBox"></div>
+      <div class="message-pane">
+        <div id="messageViewport" class="message-viewport">
+          <div class="messages" id="msgBox"></div>
+        </div>
+        <button id="jumpToBottom" type="button" aria-label="回到底部" title="回到底部" hidden>
+          <i class="fa-solid fa-arrow-down" aria-hidden="true"></i>
+        </button>
+      </div>
       <div id="attachmentDrafts" class="attachment-drafts" aria-label="待发送附件" hidden></div>
       <div class="input-bar">
         <input type="file" id="fileInput" accept="image/*" style="display:none" multiple>
@@ -187,12 +194,12 @@
   <script src="js/webrtc-module.js?v=202608240324"></script>
   <script src="js/webrtc-ui-module.js?v=202608240324"></script>
   <script src="js/uid-module.js?v=202608241307"></script>
-  <script src="js/message-module.js?v=202612041948"></script>
+  <script src="js/message-module.js?v=202612042024"></script>
   <script src="js/session-module.js?v=202609122136"></script>
-  <script src="js/ws-module.js?v=202609251237"></script>
-  <script src="js/file-upload-module.js?v=202612041606"></script>
+  <script src="js/ws-module.js?v=202612042024"></script>
+  <script src="js/file-upload-module.js?v=202612042024"></script>
   <script src="js/emoji-data.js?v=202609122034"></script>
   <script src="js/emoji-module.js?v=202609122034"></script>
-  <script src="js/script.js?v=202612041948"></script>
+  <script src="js/script.js?v=202612042024"></script>
 </body>
 </html>

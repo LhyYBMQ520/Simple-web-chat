@@ -171,11 +171,13 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
             : 'from' in msg && typeof msg.from === 'string'
               ? msg.from
               : null;
+        const attachmentKey = msg.type === 'file_message' ? (msg.content as {fileKey?: unknown} | null)?.fileKey : undefined;
+        const fileKey = typeof attachmentKey === 'string' ? attachmentKey : undefined;
         if (uid && peerId) {
           const selfType = uid.startsWith('p_') ? 'permanent' : 'guest';
           const peerType = peerId.startsWith('p_') ? 'permanent' : 'guest';
           if (peerType !== selfType) {
-            ws.send(JSON.stringify({ type: 'error', message: '不允许跨账号类型通信' }));
+            ws.send(JSON.stringify({ type: 'error', fileKey, message: '不允许跨账号类型通信' }));
             return;
           }
         }
@@ -378,11 +380,11 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
           const sender = uid;
           const peer = msg.to;
           if (!sender || typeof peer !== 'string' || clients.get(sender)?.ws !== ws || uidService.isUIDExpired(sender)) {
-            ws.send(JSON.stringify({ type: 'error', message: '上传身份已失效' }));
+            ws.send(JSON.stringify({ type: 'error', fileKey, message: '上传身份已失效' }));
             return;
           }
           try {
-            const key = (msg.content as {fileKey?: unknown} | null)?.fileKey;
+            const key = fileKey;
             if (typeof key !== 'string') throw new Error('缺少附件标识');
             const upload = attachments.forConfirmation(key, sender, peer);
             const object = upload.state === 'pending' ? await storageService.getObjectInfo(key) : null;
@@ -415,7 +417,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
               adminNotify('chats');
             }
           } catch (error) {
-            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'error', message: '附件确认失败：' + (error as Error).message }));
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'error', fileKey, message: '附件确认失败：' + (error as Error).message }));
           }
           return;
         }

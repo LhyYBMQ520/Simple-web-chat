@@ -1,6 +1,7 @@
 (function initWsModule(global) {
   function createWsModule(options) {
     const { state, handlers } = options;
+    let pendingFile = null;
     let heartbeatTimer = null;
     let reconnectTimer = null;
     let reconnectAttempt = 0;
@@ -141,10 +142,26 @@
       return sendJSON({ type: 'recallMessage', to, messageId });
     }
 
+    function settleFile(error) {
+      const pending = pendingFile;
+      if (!pending) return;
+      pendingFile = null;
+      clearTimeout(pending.timer);
+      if (error) pending.reject(error);
+      else pending.resolve();
+    }
+
     function sendFileMessage(to, msgType, content, quoteId) {
       const payload = { type: 'file_message', to, msgType, content };
       if (quoteId != null) payload.quoteId = quoteId;
-      return sendJSON(payload);
+      return new Promise((resolve, reject) => {
+        if (pendingFile) { reject(new Error('请等待上一个附件确认')); return; }
+        const timer = setTimeout(() => settleFile(new Error('等待附件确认超时，请重试')), 30000);
+        pendingFile = { key: content.fileKey, to, socket: state.ws, resolve, reject, timer };
+        try {
+          if (!sendJSON(payload)) throw new Error('连接已断开，请重试');
+        } catch (error) { settleFile(error); }
+      });
     }
 
     function sendCallRequest(to, callType) {
@@ -260,6 +277,12 @@
         }
 
         if (d.type === 'error') {
+          if (pendingFile && d.fileKey === pendingFile.key) {
+            const error = new Error(d.message);
+            error.confirmationRejected = true;
+            settleFile(error);
+            return;
+          }
           handlers.onError(d);
           return;
         }
@@ -280,6 +303,8 @@
         }
 
         if (d.type === 'msg') {
+          if (pendingFile && d.message?.fileKey === pendingFile.key &&
+              d.message.sender === state.myId && d.message.receiver === pendingFile.to) settleFile();
           handlers.onMsg(d);
           return;
         }
@@ -355,6 +380,7 @@
       };
 
       socket.onclose = () => {
+        if (pendingFile?.socket === socket) settleFile(new Error('连接已断开，请重试'));
         if (state.ws !== socket) return;
         connectInProgress = false;
         connectionStartedAt = 0;

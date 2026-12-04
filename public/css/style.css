@@ -547,11 +547,38 @@ button:hover {
   color: #0f172a;
 }
 
-.messages {
+.message-pane {
+  position: relative;
   flex: 1;
+  min-height: 0;
   background: #f1f5f9;
-  padding: 20px;
+}
+
+.message-viewport {
+  height: 100%;
   overflow-y: auto;
+}
+
+#jumpToBottom {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 50%;
+  color: #334155;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.15);
+}
+
+#jumpToBottom[hidden] { display: none; }
+#jumpToBottom:hover { background: #eff6ff; color: #1d4ed8; }
+
+.messages {
+  min-height: 100%;
+  padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 8px;

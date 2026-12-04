@@ -1,6 +1,6 @@
 (function initFileUploadModule(global) {
   function createFileUploadModule(options) {
-    const { state, wsModule, onUploadStart, onUploadProgress, onUploadComplete, onUploadError } = options;
+    const { state, wsModule, onUploadStart, onUploadProgress, onConfirming, onUploadComplete, onUploadError } = options;
     var activeXhr = null;
     let cancelled = false;
 
@@ -85,7 +85,8 @@
       return true;
     }
 
-    async function sendFile(file, targetId = state.current, quoteId) {
+    async function sendFile(draft, targetId, quoteId) {
+      const file = draft.file;
       if (!targetId) {
         alert('请先选择一个会话');
         return;
@@ -103,22 +104,21 @@
       var contentType = file.type || 'application/octet-stream';
 
       try {
-        const presigned = await getPresignedUrl(fileName, contentType, file.size, targetId);
-        if (cancelled) return false;
-        await uploadToStorage(presigned.uploadUrl, file, contentType, presigned.headers);
-
+        if (!draft.uploaded) {
+          const signed = await getPresignedUrl(fileName, contentType, file.size, targetId);
+          if (cancelled) return false;
+          await uploadToStorage(signed.uploadUrl, file, contentType, signed.headers);
+          draft.uploaded = { name: fileName, size: file.size, url: signed.publicUrl, fileKey: signed.fileKey };
+        }
+        onConfirming();
         const msgType = isImageType(contentType) ? 'image' : 'file';
-        const sent = wsModule.sendFileMessage(targetId, msgType, {
-          name: fileName,
-          size: file.size,
-          url: presigned.publicUrl,
-          fileKey: presigned.fileKey
-        }, quoteId);
-        if (!sent) throw new Error('连接已断开，请重试');
+        await wsModule.sendFileMessage(targetId, msgType, draft.uploaded, quoteId);
 
         if (typeof onUploadComplete === 'function') onUploadComplete();
         return true;
       } catch (err) {
+        // A lost reply can mean the message already exists. Retry with the same key in that case.
+        if (err.confirmationRejected) delete draft.uploaded;
         var msg = err.message || '上传失败';
         if (msg !== '上传已取消' && typeof onUploadError === 'function') onUploadError(msg);
       }

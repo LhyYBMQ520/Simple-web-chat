@@ -201,7 +201,7 @@
     try {
       for (const item of items) {
         if (!pendingByPeer.get(peer)?.includes(item)) break;
-        if (!await fileUploadModule.sendFile(item.file, peer, quoteId)) break;
+        if (!await fileUploadModule.sendFile(item, peer, quoteId)) break;
         removePending(peer, item);
         renderPending();
       }
@@ -277,7 +277,7 @@
       switchComposer(null);
       wsModule.syncActiveChatState();
       document.getElementById('title').innerText = '请选择会话';
-      document.getElementById('msgBox').innerHTML = '';
+      messageModule.clearMessages();
       document.querySelector('.input-bar').style.display = 'none';
       clearQuoteState();
       editingMessageId = null;
@@ -286,7 +286,7 @@
     }
 
     switchComposer(id);
-    document.getElementById('msgBox').innerHTML = '';
+    messageModule.clearMessages();
     clearQuoteState();
     editingMessageId = null;
     sessionModule.updateChatHeader();
@@ -316,7 +316,7 @@
     document.querySelector('.chat').classList.add('hidden');
 
     document.getElementById('title').innerText = '请选择会话';
-    document.getElementById('msgBox').innerHTML = '';
+    messageModule.clearMessages();
 
     render();
   }
@@ -355,7 +355,7 @@
       switchComposer(null);
       wsModule.syncActiveChatState();
       document.getElementById('title').innerText = '请选择会话';
-      document.getElementById('msgBox').innerHTML = '';
+      messageModule.clearMessages();
       document.querySelector('.input-bar').style.display = 'none';
 
       if (window.innerWidth <= 768) {
@@ -507,6 +507,15 @@
   }
 
   function handleMsg(d) {
+    // A delayed confirmation may arrive after the timeout has returned the draft to the tray.
+    const message = d.message;
+    if (message?.sender === state.myId && message.fileKey) {
+      const draft = pendingByPeer.get(message.receiver)?.find(item => item.uploaded?.fileKey === message.fileKey);
+      if (draft && !draft.sending) {
+        removePending(message.receiver, draft);
+        renderPending();
+      }
+    }
     messageModule.handleIncomingRealtimeMessage(d);
   }
 
@@ -534,7 +543,7 @@
       switchComposer(null);
       wsModule.syncActiveChatState();
       document.getElementById('title').innerText = '请选择会话';
-      document.getElementById('msgBox').innerHTML = '';
+      messageModule.clearMessages();
       document.querySelector('.input-bar').style.display = 'none';
       if (window.innerWidth <= 768) {
         backToSessions();
@@ -771,6 +780,7 @@
     state,
     wsModule,
     onUploadStart: function () {
+      document.getElementById('uploadCancelBtn').disabled = false;
       const bar = document.getElementById('uploadProgress');
       const barInner = document.getElementById('uploadProgressBar');
       const barText = document.getElementById('uploadProgressText');
@@ -783,6 +793,10 @@
       const barText = document.getElementById('uploadProgressText');
       if (barInner) barInner.style.width = pct + '%';
       if (barText) barText.innerText = '上传中 ' + pct + '%';
+    },
+    onConfirming: function () {
+      document.getElementById('uploadProgressText').innerText = '等待服务器确认…';
+      document.getElementById('uploadCancelBtn').disabled = true;
     },
     onUploadComplete: function () {
       const bar = document.getElementById('uploadProgress');
