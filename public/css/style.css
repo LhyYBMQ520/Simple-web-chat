@@ -957,6 +957,11 @@ button:hover {
   color: #475569;
 }
 
+.msg-image .attachment-expiry {
+  padding: 0 4px;
+  color: #475569;
+}
+
 .msg-image-fallback {
   width: 200px;
   height: 120px;
