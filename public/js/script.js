@@ -113,21 +113,119 @@
     alert('请求已发送！等待对方同意');
   }
 
+  const pendingByPeer = new Map();
+  const textByPeer = new Map();
+  let sendingAttachments = false;
+
+  function switchComposer(peer) {
+    const input = document.getElementById('msgInput');
+    if (state.current === peer) return;
+    if (state.current && input.value && editingMessageId === null) textByPeer.set(state.current, input.value);
+    state.current = peer;
+    input.value = textByPeer.get(peer) || '';
+    textByPeer.delete(peer);
+    editingMessageId = null;
+    clearQuoteState();
+    autoResizeTextarea?.();
+    renderPending();
+  }
+
+  function removePending(peer, item) {
+    const list = pendingByPeer.get(peer);
+    if (!list || !list.includes(item)) return;
+    list.splice(list.indexOf(item), 1);
+    if (item.preview) URL.revokeObjectURL(item.preview);
+    if (!list.length) pendingByPeer.delete(peer);
+  }
+
+  function discardDraft(peer) {
+    for (const item of [...(pendingByPeer.get(peer) || [])]) removePending(peer, item);
+    textByPeer.delete(peer);
+  }
+
+  function renderPending() {
+    const peer = state.current;
+    const list = pendingByPeer.get(peer) || [];
+    const tray = document.getElementById('attachmentDrafts');
+    tray.hidden = !list.length;
+    tray.replaceChildren();
+    for (const item of list) {
+      const card = document.createElement('div');
+      card.className = 'attachment-draft';
+      const icon = document.createElement(item.preview ? 'img' : 'i');
+      if (item.preview) { icon.src = item.preview; icon.alt = ''; }
+      else icon.className = 'fa-solid fa-file';
+      const label = document.createElement('span');
+      label.textContent = label.title = item.file.name;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.title = '移除 ' + item.file.name;
+      remove.setAttribute('aria-label', remove.title);
+      remove.textContent = '×';
+      remove.disabled = item.sending;
+      remove.onclick = () => { removePending(peer, item); renderPending(); };
+      card.append(icon, label, remove);
+      tray.appendChild(card);
+    }
+    updateSendButtonState?.();
+  }
+
+  function stageFiles(files) {
+    const peer = state.current;
+    if (!peer) return [];
+    const items = [];
+    for (const file of files) {
+      if (!fileUploadModule.validateSize(file)) continue;
+      const preview = fileUploadModule.isImageType(file.type) ? URL.createObjectURL(file) : null;
+      items.push({ file, preview, sending: false });
+    }
+    if (items.length) {
+      const list = pendingByPeer.get(peer) || [];
+      list.push(...items);
+      pendingByPeer.set(peer, list);
+      renderPending();
+    }
+    return items;
+  }
+
+  async function sendAttachments(peer, items, quoteId) {
+    if (!items.length || sendingAttachments) return;
+    sendingAttachments = true;
+    items.forEach(item => { item.sending = true; });
+    renderPending();
+    try {
+      for (const item of items) {
+        if (!pendingByPeer.get(peer)?.includes(item)) break;
+        if (!await fileUploadModule.sendFile(item.file, peer, quoteId)) break;
+        removePending(peer, item);
+        renderPending();
+      }
+    } finally {
+      sendingAttachments = false;
+      items.forEach(item => { item.sending = false; });
+      renderPending();
+    }
+  }
+
   function send() {
     const el = document.getElementById('msgInput');
     const text = el.value.trim();
-    if (!text || !state.current) return;
+    const peer = state.current;
+    const items = [...(pendingByPeer.get(peer) || [])];
+    const editing = editingMessageId !== null;
+    if (!peer || (!text && (editing || !items.length)) || (!editing && items.length && sendingAttachments)) return;
 
     if (!wsModule.isOpen()) {
       alert('连接未就绪，请稍后重试');
       return;
     }
 
-    if (editingMessageId !== null) {
+    const quoteId = quotedMessage?.id;
+    if (editing) {
       wsModule.sendEditMessage(state.current, editingMessageId, text);
       editingMessageId = null;
-    } else {
-      wsModule.sendChatMessage(state.current, text, quotedMessage ? quotedMessage.id : undefined);
+    } else if (text) {
+      if (!wsModule.sendChatMessage(peer, text, quoteId)) return;
     }
 
     el.value = '';
@@ -135,6 +233,7 @@
     el.focus();
     clearQuoteState();
     updateSendButtonState();
+    if (!editing) void sendAttachments(peer, items, text ? undefined : quoteId);
   }
 
   function editOwnMessage(messageId) {
@@ -170,7 +269,7 @@
 
   function select(id) {
     if (window.innerWidth > 768 && state.current === id) {
-      state.current = null;
+      switchComposer(null);
       wsModule.syncActiveChatState();
       document.getElementById('title').innerText = '请选择会话';
       document.getElementById('msgBox').innerHTML = '';
@@ -181,7 +280,7 @@
       return;
     }
 
-    state.current = id;
+    switchComposer(id);
     document.getElementById('msgBox').innerHTML = '';
     clearQuoteState();
     editingMessageId = null;
@@ -204,7 +303,7 @@
   }
 
   function backToSessions() {
-    state.current = null;
+    switchComposer(null);
     wsModule.syncActiveChatState();
 
     document.querySelector('.input-bar').style.display = 'none';
@@ -248,7 +347,7 @@
     delete state.unreadCount[id];
 
     if (state.current === id) {
-      state.current = null;
+      switchComposer(null);
       wsModule.syncActiveChatState();
       document.getElementById('title').innerText = '请选择会话';
       document.getElementById('msgBox').innerHTML = '';
@@ -259,6 +358,7 @@
       }
     }
 
+    discardDraft(id);
     render();
   }
 
@@ -426,7 +526,7 @@
     }
     delete state.unreadCount[peer];
     if (state.current === peer) {
-      state.current = null;
+      switchComposer(null);
       wsModule.syncActiveChatState();
       document.getElementById('title').innerText = '请选择会话';
       document.getElementById('msgBox').innerHTML = '';
@@ -435,6 +535,7 @@
         backToSessions();
       }
     }
+    discardDraft(peer);
   }
 
   function handleMessagesRead(d) {
@@ -999,8 +1100,9 @@
 
     updateSendButtonState = () => {
       const hasContent = msgInput.value.trim().length > 0;
-      sendBtn.disabled = !hasContent;
-      sendBtn.title = hasContent ? '' : '不能发送空消息';
+      const hasFiles = editingMessageId === null && pendingByPeer.has(state.current);
+      sendBtn.disabled = (!hasContent && !hasFiles) || (hasFiles && sendingAttachments);
+      sendBtn.title = hasFiles && sendingAttachments ? '正在上传附件' : (sendBtn.disabled ? '不能发送空消息' : '发送');
     };
 
     const insertNewline = () => {
@@ -1060,9 +1162,7 @@
 
       // 桌面端：Enter 发送
       e.preventDefault();
-      if (msgInput.value.trim().length > 0) {
-        send();
-      }
+      if (!sendBtn.disabled) send();
     });
 
     msgInput.addEventListener('paste', () => {
@@ -1093,52 +1193,38 @@
       document.getElementById('docInput').click();
     };
 
-    document.getElementById('fileInput').onchange = function () {
-      var files = this.files;
-      if (files && files.length > 0) {
-        for (var i = 0; i < files.length; i++) {
-          fileUploadModule.sendFile(files[i]);
-        }
-        this.value = '';
-      }
-    };
+    function sendSelectedFiles(files) {
+      const items = stageFiles(files);
+      void sendAttachments(state.current, items);
+    }
 
-    document.getElementById('docInput').onchange = function () {
-      var files = this.files;
-      if (files && files.length > 0) {
-        fileUploadModule.sendFile(files[0]);
+    for (const id of ['fileInput', 'docInput']) {
+      document.getElementById(id).onchange = function () {
+        sendSelectedFiles(this.files);
         this.value = '';
-      }
-    };
+      };
+    }
 
-    msgInput.addEventListener('paste', function (e) {
-      var items = (e.clipboardData || window.clipboardData).items;
-      if (!items) return;
-      for (var i = 0; i < items.length; i++) {
-        if (items[i].type.indexOf('image') !== -1) {
-          e.preventDefault();
-          var blob = items[i].getAsFile();
-          if (blob) {
-            if (!blob.name) {
-              blob = new File([blob], 'paste-' + Date.now() + '.png', { type: blob.type });
-            }
-            fileUploadModule.sendPastedImage(blob);
-          }
-          break;
+    msgInput.addEventListener('paste', e => {
+      const clipboard = e.clipboardData;
+      if (!clipboard) return;
+      const files = Array.from(clipboard.files);
+      if (!files.length) {
+        for (const item of clipboard.items) {
+          const file = item.kind === 'file' && item.getAsFile();
+          if (file) files.push(file);
         }
       }
+      if (!files.length) return;
+      e.preventDefault();
+      stageFiles(files);
     });
 
-    var msgBox = document.getElementById('msgBox');
-    msgBox.addEventListener('dragover', function (e) { e.preventDefault(); });
-    msgBox.addEventListener('drop', function (e) {
+    const msgBox = document.getElementById('msgBox');
+    msgBox.addEventListener('dragover', e => e.preventDefault());
+    msgBox.addEventListener('drop', e => {
       e.preventDefault();
-      var files = e.dataTransfer.files;
-      if (files && files.length > 0) {
-        for (var i = 0; i < files.length; i++) {
-          fileUploadModule.sendFile(files[i]);
-        }
-      }
+      sendSelectedFiles(e.dataTransfer.files);
     });
 
     var lightbox = document.getElementById('lightbox');

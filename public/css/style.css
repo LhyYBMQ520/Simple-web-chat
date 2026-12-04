@@ -776,6 +776,35 @@ button:hover {
   }
 }
 
+.attachment-drafts:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  flex-shrink: 0;
+  padding: 8px 15px;
+  background: white;
+  border-top: 1px solid #e2e8f0;
+}
+
+.attachment-draft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  max-width: min(240px, 85%);
+  padding: 5px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: 13px;
+  color: #334155;
+}
+
+.attachment-draft img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
+.attachment-draft span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-draft button { flex: none; padding: 4px 8px; color: inherit; background: transparent; border: 0; cursor: pointer; }
+
 .input-bar {
   padding: 15px;
   padding-bottom: calc(15px + env(safe-area-inset-bottom, 0px));

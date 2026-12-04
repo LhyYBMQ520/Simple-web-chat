@@ -2,6 +2,7 @@
   function createFileUploadModule(options) {
     const { state, wsModule, onUploadStart, onUploadProgress, onUploadComplete, onUploadError } = options;
     var activeXhr = null;
+    let cancelled = false;
 
     function isImageType(contentType) {
       return /^image\/(jpeg|png|gif|webp|svg\+xml)$/.test(contentType);
@@ -66,14 +67,26 @@
     }
 
     function cancelUpload() {
+      cancelled = true;
       if (activeXhr) {
         activeXhr.abort();
         activeXhr = null;
       }
     }
 
-    async function sendFile(file) {
-      if (!state.current) {
+    function validateSize(file) {
+      var maxSize = (window.__CHAT_CONFIG__ && window.__CHAT_CONFIG__.maxFileSize) || 104857600;
+      if (file.size > maxSize) {
+        var limitMB = (maxSize / 1048576).toFixed(0);
+        var fileMB = (file.size / 1048576).toFixed(2);
+        alert('文件大小 ' + fileMB + 'MB 超出限制 ' + limitMB + 'MB');
+        return false;
+      }
+      return true;
+    }
+
+    async function sendFile(file, targetId = state.current, quoteId) {
+      if (!targetId) {
         alert('请先选择一个会话');
         return;
       }
@@ -83,74 +96,37 @@
         return;
       }
 
-      var maxSize = (window.__CHAT_CONFIG__ && window.__CHAT_CONFIG__.maxFileSize) || 104857600;
-      if (file.size > maxSize) {
-        var limitMB = (maxSize / 1048576).toFixed(0);
-        var fileMB = (file.size / 1048576).toFixed(2);
-        alert('文件大小 ' + fileMB + 'MB 超出限制 ' + limitMB + 'MB');
-        return;
-      }
-
       if (typeof onUploadStart === 'function') onUploadStart();
 
-      var targetId = state.current;
+      cancelled = false;
+      var fileName = file.name || 'paste.png';
       var contentType = file.type || 'application/octet-stream';
 
       try {
-        const presigned = await getPresignedUrl(file.name, contentType, file.size, targetId);
+        const presigned = await getPresignedUrl(fileName, contentType, file.size, targetId);
+        if (cancelled) return false;
         await uploadToStorage(presigned.uploadUrl, file, contentType, presigned.headers);
 
         const msgType = isImageType(contentType) ? 'image' : 'file';
-        wsModule.sendFileMessage(targetId, msgType, {
-          name: file.name,
+        const sent = wsModule.sendFileMessage(targetId, msgType, {
+          name: fileName,
           size: file.size,
           url: presigned.publicUrl,
           fileKey: presigned.fileKey
-        });
+        }, quoteId);
+        if (!sent) throw new Error('连接已断开，请重试');
 
         if (typeof onUploadComplete === 'function') onUploadComplete();
+        return true;
       } catch (err) {
         var msg = err.message || '上传失败';
         if (msg !== '上传已取消' && typeof onUploadError === 'function') onUploadError(msg);
       }
     }
 
-    async function sendPastedImage(file) {
-      if (!state.current) {
-        alert('请先选择一个会话');
-        return;
-      }
-
-      if (!wsModule.isOpen()) return;
-
-      var maxSize = (window.__CHAT_CONFIG__ && window.__CHAT_CONFIG__.maxFileSize) || 104857600;
-      if (file.size > maxSize) {
-        var limitMB = (maxSize / 1048576).toFixed(0);
-        var fileMB = (file.size / 1048576).toFixed(2);
-        alert('图片大小 ' + fileMB + 'MB 超出限制 ' + limitMB + 'MB');
-        return;
-      }
-
-      var targetId = state.current;
-      var contentType = file.type || 'image/png';
-
-      try {
-        const presigned = await getPresignedUrl(file.name || 'paste.png', contentType, file.size, targetId);
-        await uploadToStorage(presigned.uploadUrl, file, contentType, presigned.headers);
-        wsModule.sendFileMessage(targetId, 'image', {
-          name: file.name || 'paste.png',
-          size: file.size,
-          url: presigned.publicUrl,
-          fileKey: presigned.fileKey
-        });
-      } catch (err) {
-        console.error('[粘贴图片上传失败]', err);
-      }
-    }
-
     return {
       sendFile,
-      sendPastedImage,
+      validateSize,
       cancelUpload,
       isImageType
     };
