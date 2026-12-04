@@ -1,3 +1,5 @@
+import type { AttachmentService } from '../services/attachment-service.js';
+import { MAX_FILE_SIZE } from '../config/constants.js';
 import { WebSocket } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import type { UIDService } from '../services/uid-service.js';
@@ -34,6 +36,7 @@ export interface ConnectionHandlerDeps {
   uidService: UIDService;
   dbService: SessionDBService;
   storageService: StorageService;
+  attachments: AttachmentService;
   accountService: AccountService;
   adminRegister: (token: string, ws: WebSocket) => boolean;
   adminNotify: (topic: 'accounts' | 'chats' | 'uids' | 'monitor' | 'logs') => void;
@@ -65,7 +68,7 @@ type WSMessage =
   | { type: 'callAnswer'; to: string; sdp: unknown }
   | { type: 'iceCandidate'; to: string; candidate: unknown };
 
-export function createConnectionHandler({ clients, broadcastOnline, uidService, dbService, storageService, accountService, adminRegister, adminNotify }: ConnectionHandlerDeps) {
+export function createConnectionHandler({ clients, broadcastOnline, uidService, dbService, storageService, attachments, accountService, adminRegister, adminNotify }: ConnectionHandlerDeps) {
   return (ws: WebSocket, req: IncomingMessage): void => {
     let uid: string | undefined;
 
@@ -73,7 +76,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
     const ip = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() || req.socket.remoteAddress;
     console.log(`[连接建立] IP: ${ip}`);
 
-    ws.on('message', data => {
+    ws.on('message', async data => {
       try {
         const msg: WSMessage = JSON.parse(data.toString());
 
@@ -372,85 +375,49 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
         }
 
         if (msg.type === 'file_message') {
-          if (!uid || uidService.isUIDExpired(uid)) {
-            ws.send(JSON.stringify({ type: 'error', message: '您的 UID 已过期，无法发送消息' }));
+          const sender = uid;
+          const peer = msg.to;
+          if (!sender || typeof peer !== 'string' || clients.get(sender)?.ws !== ws || uidService.isUIDExpired(sender)) {
+            ws.send(JSON.stringify({ type: 'error', message: '上传身份已失效' }));
             return;
           }
-
-          if (!msg.to) {
-            ws.send(JSON.stringify({ type: 'error', message: '接收方不能为空' }));
-            return;
-          }
-
-          const msgType = String(msg.msgType || 'file');
-          if (msgType !== 'image' && msgType !== 'file') {
-            ws.send(JSON.stringify({ type: 'error', message: '不支持的消息类型' }));
-            return;
-          }
-
-          if (typeof msg.content !== 'object' || msg.content === null || typeof (msg.content as Record<string, unknown>).url !== 'string') {
-            ws.send(JSON.stringify({ type: 'error', message: '文件消息格式错误' }));
-            return;
-          }
-
-          const contentStr = JSON.stringify(msg.content);
-
-          const quoteId = Number.isInteger(Number(msg.quoteId)) && Number(msg.quoteId) > 0 ? Number(msg.quoteId) : null;
-          let quoteMessage = null;
-
-          const sessionDB = dbService.getSessionDB(uid, msg.to);
-
-          if (quoteId !== null) {
-            quoteMessage = dbService.getQuotedMessage(sessionDB, quoteId);
-            if (!quoteMessage) {
-              ws.send(JSON.stringify({ type: 'error', message: '引用的消息不存在' }));
-              return;
+          try {
+            const key = (msg.content as {fileKey?: unknown} | null)?.fileKey;
+            if (typeof key !== 'string') throw new Error('缺少附件标识');
+            const upload = attachments.forConfirmation(key, sender, peer);
+            const object = upload.state === 'pending' ? await storageService.getObjectInfo(key) : null;
+            if (clients.get(sender)?.ws !== ws || uid !== sender || uidService.isUIDExpired(sender)) return;
+            if (object && object.size > MAX_FILE_SIZE) throw new Error('附件实际大小超出限制');
+            const chat = dbService.getSessionDB(sender, peer);
+            const target = clients.get(peer);
+            const confirmation = attachments.confirm(chat, key, sender, peer, object?.size ?? upload.size!, (file, now, expiresAt) => {
+              const type = msg.msgType === 'image' && object?.contentType.startsWith('image/') ? 'image' : 'file';
+              const quote = Number(msg.quoteId) || null;
+              if (quote && !dbService.getQuotedMessage(chat, quote)) throw new Error('引用的消息不存在');
+              const content = JSON.stringify({ name: file.name, size: object!.size, fileKey: key, expiresAt,
+                url: '/api/download?preview=1&key=' + encodeURIComponent(key) });
+              const readAt = target?.activeChat === sender && target.ws.readyState === WebSocket.OPEN ? now : null;
+              return Number(chat.prepare('INSERT INTO messages(sender,receiver,content,time,read_at,msg_type,file_key,quote_id) VALUES (?,?,?,?,?,?,?,?)')
+                .run(sender, peer, content, now, readAt, type, key, quote).lastInsertRowid);
+            });
+            const row = dbService.getConversationMessage(chat, confirmation.id, sender, peer);
+            if (!row) throw new Error('附件消息已删除');
+            const message = dbService.toMessagePayload(row);
+            if (message.quoteId) message.quoteMessage = dbService.getQuotedMessage(chat, message.quoteId);
+            const event = JSON.stringify({ type: 'msg', message });
+            if (confirmation.created && sender.startsWith('p_')) {
+              accountService.upsertConversation(sender, peer, undefined, message.time);
+              accountService.upsertConversation(peer, sender, undefined, message.time);
             }
+            ws.send(event);
+            if (confirmation.created) {
+              if (target?.ws.readyState === WebSocket.OPEN && !uidService.isUIDExpired(peer)) target.ws.send(event);
+              adminNotify('chats');
+            }
+          } catch (error) {
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'error', message: '附件确认失败：' + (error as Error).message }));
           }
-
-
-          const now = Date.now();
-          const target = clients.get(msg.to);
-          const receiverIsActive = !!(
-            target &&
-            !uidService.isUIDExpired(msg.to) &&
-            target.ws.readyState === WebSocket.OPEN &&
-            target.activeChat === uid
-          );
-          const readAt = receiverIsActive ? now : null;
-
-          const fileKey = typeof (msg.content as Record<string, unknown>).fileKey === 'string'
-            ? (msg.content as Record<string, string>).fileKey : null;
-
-          const insert = sessionDB.prepare('INSERT INTO messages (sender,receiver,content,time,status,edited_at,read_at,msg_type,file_key,quote_id) VALUES (?,?,?,?,?,?,?,?,?,?)');
-          const result = insert.run(uid, msg.to, contentStr, now, 'normal', null, readAt, msgType, fileKey, quoteId);
-
-          if (uid.startsWith('p_') && msg.to.startsWith('p_')) {
-            accountService.upsertConversation(uid, msg.to, undefined, now);
-            accountService.upsertConversation(msg.to, uid, undefined, now);
-          }
-
-          const messagePayload = {
-            id: Number(result.lastInsertRowid),
-            sender: uid,
-            receiver: msg.to,
-            content: contentStr,
-            time: now,
-            status: 'normal',
-            editedAt: null,
-            readAt,
-            msgType,
-            fileKey,
-            quoteId,
-            quoteMessage
-          };
-
-          ws.send(JSON.stringify({ type: 'msg', message: messagePayload }));
-
-          if (target && !uidService.isUIDExpired(msg.to) && target.ws.readyState === WebSocket.OPEN) {
-            target.ws.send(JSON.stringify({ type: 'msg', message: messagePayload }));
-          }
-          adminNotify('chats');
+          return;
         }
 
         if (msg.type === 'editMessage') {
@@ -546,10 +513,11 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
 
           if ((row.status || 'normal') !== 'recalled') {
             const update = sessionDB.prepare("UPDATE messages SET content='[消息已撤回]', status='recalled', edited_at=NULL WHERE id=?");
+            if (row.file_key) attachments.enqueueDelete(row.file_key);
             update.run(messageId);
 
-            if ((row.msg_type === 'image' || row.msg_type === 'file') && row.file_key && storageService.isConfigured()) {
-              storageService.deleteFile(row.file_key).catch(err =>
+            if ((row.msg_type === 'image' || row.msg_type === 'file') && row.file_key) {
+              attachments.deleteQueued(row.file_key).catch(err =>
                 console.error('[消息撤回] 删除 R2 文件失败:', row.file_key, (err as Error).message)
               );
               console.log(`[消息撤回] 已请求删除 R2 文件: ${row.file_key}`);

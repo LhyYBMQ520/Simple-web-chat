@@ -1,9 +1,10 @@
+import { createAttachmentService, CLEANUP_INTERVAL } from './src/services/attachment-service.js';
 import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { PORT, PUBLIC_DIR, MAX_FILE_SIZE } from './src/config/constants.js';
+import { PORT, PUBLIC_DIR, MAX_FILE_SIZE, UPLOAD_URL_EXPIRY } from './src/config/constants.js';
 import { getIceServers, hasTurnServers } from './src/config/webrtc-config.js';
 import { createUIDService } from './src/services/uid-service.js';
 import { createSessionDBService } from './src/services/session-db-service.js';
@@ -55,7 +56,8 @@ const uidService = createUIDService();
 const dbService = createSessionDBService();
 const storageService = createStorageService();
 const accountService = createAccountService();
-const adminService = createAdminService({ clients, broadcastOnline, uidService, dbService, storageService });
+const attachments = createAttachmentService(storageService);
+const adminService = createAdminService({ clients, broadcastOnline, uidService, dbService, storageService, attachments });
 
 dbService.cleanupOrphanedDBFiles();
 
@@ -72,6 +74,14 @@ app.get('/api/download', async (req, res) => {
     return;
   }
 
+  const attachment = attachments.get(fileKey);
+  let ttl = UPLOAD_URL_EXPIRY;
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (attachment) {
+    if (attachment.state === 'pending') { res.sendStatus(404); return; }
+    if (attachment.expires_at !== null) ttl = Math.min(ttl, Math.floor((attachment.expires_at - Date.now()) / 1000));
+    if (attachment.state !== 'active' || ttl < 1) { res.status(410).json({ error: '附件已失效' }); return; }
+  }
   if (!storageService.isConfigured()) {
     res.status(503).json({ error: '对象存储未配置' });
     return;
@@ -81,7 +91,7 @@ app.get('/api/download', async (req, res) => {
     const safeName = typeof fileName === 'string' && fileName
       ? fileName
       : fileKey.split('/').pop() || 'download';
-    const presignedUrl = await storageService.generateDownloadUrl(fileKey, safeName);
+    const presignedUrl = await storageService.generateDownloadUrl(fileKey, attachment?.name || safeName, ttl, !!attachment && req.query.preview === '1');
     res.redirect(307, presignedUrl);
   } catch (err) {
     console.error('[下载签名] 失败:', (err as Error).message);
@@ -173,7 +183,7 @@ app.post('/api/upload/presign', async (req, res) => {
       return;
     }
 
-    const { fileName, contentType, fileSize, uid, authToken } = req.body;
+    const { fileName, contentType, fileSize, uid, authToken, to } = req.body;
     if (typeof uid !== 'string' || !uid) {
       res.status(400).json({ error: '缺少上传者身份，请刷新页面后重试' });
       return;
@@ -186,7 +196,11 @@ app.post('/api/upload/presign', async (req, res) => {
       res.status(401).json({ error: '上传身份已失效，请重新连接后重试' });
       return;
     }
-    if (!fileName || !contentType) {
+    if (typeof to !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(to) || to.startsWith('p_') !== isPermanent) {
+      res.status(400).json({ error: '缺少有效的目标会话，请刷新后重试' });
+      return;
+    }
+    if (typeof fileName !== 'string' || !fileName || typeof contentType !== 'string' || !contentType) {
       res.status(400).json({ error: '缺少 fileName 或 contentType' });
       return;
     }
@@ -206,9 +220,7 @@ app.post('/api/upload/presign', async (req, res) => {
 
     console.log(`[上传预签名] 请求: fileName=${fileName} contentType=${contentType}`);
     const result = await storageService.generateUploadUrl(isPermanent ? 'account-chats' : 'guest-chats', fileName, contentType);
-    console.log(`[上传预签名] 成功: fileKey=${result.fileKey}`);
-    console.log(`[上传预签名] uploadUrl(前120字): ${result.uploadUrl.substring(0, 120)}...`);
-    console.log(`[上传预签名] publicUrl: ${result.publicUrl}`);
+    attachments.register(result.fileKey, fileName, uid, to);
     res.json(result);
   } catch (err) {
     const message = (err as Error).message || String(err);
@@ -426,11 +438,17 @@ wss.on('connection', createConnectionHandler({
   uidService,
   dbService,
   storageService,
+  attachments,
   accountService,
   adminRegister: (token, ws) => adminService.registerAdminSocket(token, ws),
   adminNotify: topic => adminService.notifyAdmins(topic)
 }));
 
+function sweepAttachments() {
+  void attachments.sweep().catch(error => console.error('[附件清理]', error));
+}
+sweepAttachments();
+const attachmentTimer = setInterval(sweepAttachments, CLEANUP_INTERVAL);
 const cleanupTimer = setInterval(() => {
   uidService.cleanupExpiredUIDs((uid) => {
     dbService.deleteAllSessionDBsForUID(uid);
@@ -444,7 +462,6 @@ server.listen(PORT, () => {
   console.log(`[存储配置] provider=${process.env.STORAGE_PROVIDER || '未设置'}`);
   console.log(`[存储配置] endpoint=${process.env.STORAGE_ENDPOINT || '未设置'}`);
   console.log(`[存储配置] bucket=${process.env.STORAGE_BUCKET || '未设置'}`);
-  console.log(`[存储配置] publicUrl=${process.env.STORAGE_PUBLIC_URL || '未设置'}`);
   console.log(`[存储配置] 状态=${storageService.isConfigured() ? '已就绪' : '未配置（文件传输不可用）'}`);
 
   const iceServers = getIceServers();
@@ -453,11 +470,16 @@ server.listen(PORT, () => {
   console.log(`[WebRTC] TURN 服务器: ${hasTurn ? '已配置' : '未配置（仅 STUN 直连）'}`);
 });
 
+let closed = false;
 function closeResources(): void {
+  if (closed) return;
+  closed = true;
   clearInterval(cleanupTimer);
+  clearInterval(attachmentTimer);
   dbService.closeAllSessionDBs();
   accountService.close();
   adminService.close();
+  attachments.close();
 }
 
 process.on('exit', () => {

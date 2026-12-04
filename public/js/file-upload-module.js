@@ -7,12 +7,12 @@
       return /^image\/(jpeg|png|gif|webp|svg\+xml)$/.test(contentType);
     }
 
-    async function getPresignedUrl(fileName, contentType, fileSize) {
+    async function getPresignedUrl(fileName, contentType, fileSize, to) {
       const resp = await fetch('/api/upload/presign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          fileName, contentType, fileSize, uid: state.myId,
+          fileName, contentType, fileSize, to, uid: state.myId,
           authToken: state.identityType === 'permanent' ? state.accountSessionToken : undefined
         })
       });
@@ -97,7 +97,7 @@
       var contentType = file.type || 'application/octet-stream';
 
       try {
-        const presigned = await getPresignedUrl(file.name, contentType, file.size);
+        const presigned = await getPresignedUrl(file.name, contentType, file.size, targetId);
         await uploadToStorage(presigned.uploadUrl, file, contentType, presigned.headers);
 
         const msgType = isImageType(contentType) ? 'image' : 'file';
@@ -135,7 +135,7 @@
       var contentType = file.type || 'image/png';
 
       try {
-        const presigned = await getPresignedUrl(file.name || 'paste.png', contentType, file.size);
+        const presigned = await getPresignedUrl(file.name || 'paste.png', contentType, file.size, targetId);
         await uploadToStorage(presigned.uploadUrl, file, contentType, presigned.headers);
         wsModule.sendFileMessage(targetId, 'image', {
           name: file.name || 'paste.png',

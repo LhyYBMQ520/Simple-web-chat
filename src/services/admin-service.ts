@@ -1,3 +1,4 @@
+import type { AttachmentService } from './attachment-service.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -75,6 +76,7 @@ export interface AdminServiceDeps {
   uidService: UIDService;
   dbService: SessionDBService;
   storageService: StorageService;
+  attachments: AttachmentService;
 }
 
 export type AdminRefreshTopic = 'accounts' | 'chats' | 'uids' | 'monitor' | 'logs';
@@ -153,7 +155,7 @@ function isLockedOut(map: Map<string, FailureEntry>, key: string, max: number): 
   return entry.count >= max;
 }
 
-export function createAdminService({ clients, broadcastOnline, uidService, dbService, storageService }: AdminServiceDeps): AdminService {
+export function createAdminService({ clients, broadcastOnline, uidService, dbService, storageService, attachments }: AdminServiceDeps): AdminService {
   fs.mkdirSync(ADMIN_DB_DIR, { recursive: true });
 
   const logDB = new Database(path.join(ADMIN_DB_DIR, 'admin-logs.db'));
@@ -403,13 +405,15 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
     let deletedFiles = 0;
     const fileKeys = new Set<string>();
     for (const chatFile of chatFiles) {
-      for (const key of dbService.collectFileKeys(chatFile.uid1, chatFile.uid2)) fileKeys.add(key);
+      for (const key of dbService.collectFileKeys(chatFile.uid1, chatFile.uid2)) {
+        attachments.enqueueDelete(key);
+        fileKeys.add(key);
+      }
       dbService.deleteSessionDBFile(chatFile.uid1, chatFile.uid2);
     }
     for (const key of fileKeys) {
       try {
-        await storageService.deleteFile(key);
-        deletedFiles++;
+        if (await attachments.deleteQueued(key)) deletedFiles++;
       } catch (err) {
         console.error('[admin] 删除 R2 文件失败:', key, (err as Error).message);
       }
@@ -466,11 +470,12 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
     if (!row) return false;
 
     const sessionDB = dbService.getSessionDB(uid1, uid2);
+    if (row.file_key) attachments.enqueueDelete(row.file_key);
     sessionDB.prepare('DELETE FROM messages WHERE id=?').run(messageId);
 
     if (row.file_key && (row.msg_type === 'image' || row.msg_type === 'file')) {
       try {
-        await storageService.deleteFile(row.file_key);
+        await attachments.deleteQueued(row.file_key);
       } catch (err) {
         console.error('[admin] 删除消息关联 R2 文件失败:', row.file_key, (err as Error).message);
       }
@@ -490,14 +495,14 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
     if (!fs.existsSync(dbPath)) return null;
 
     const fileKeys = dbService.collectFileKeys(uid1, uid2);
+    for (const key of fileKeys) attachments.enqueueDelete(key);
     const deleted = dbService.deleteSessionDBFile(uid1, uid2);
     if (!deleted) return null;
 
     let deletedFiles = 0;
     for (const key of fileKeys) {
       try {
-        await storageService.deleteFile(key);
-        deletedFiles++;
+        if (await attachments.deleteQueued(key)) deletedFiles++;
       } catch (err) {
         console.error('[admin] 删除会话关联 R2 文件失败:', key, (err as Error).message);
       }

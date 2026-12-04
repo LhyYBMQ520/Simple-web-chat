@@ -32,9 +32,12 @@ export const STORAGE_ENDPOINT = process.env.STORAGE_ENDPOINT || '';
 export const STORAGE_BUCKET = process.env.STORAGE_BUCKET || 'chat-files';
 export const STORAGE_ACCESS_KEY = process.env.STORAGE_ACCESS_KEY || '';
 export const STORAGE_SECRET_KEY = process.env.STORAGE_SECRET_KEY || '';
-export const STORAGE_PUBLIC_URL = process.env.STORAGE_PUBLIC_URL || '';
 export const STORAGE_REGION = process.env.STORAGE_REGION || 'auto';
 export const MAX_FILE_SIZE = parseInt(process.env.MAX_FILE_SIZE || '10485760', 10);
+export const FILE_RETENTION_DAYS = Number(process.env.FILE_RETENTION_DAYS ?? 14);
+if (!Number.isSafeInteger(FILE_RETENTION_DAYS) || FILE_RETENTION_DAYS < 1 || !Number.isSafeInteger(Date.now() + FILE_RETENTION_DAYS * 86400000)) {
+  throw new Error('FILE_RETENTION_DAYS 必须是有效的正整数天数');
+}
 export const UPLOAD_URL_EXPIRY = parseInt(process.env.UPLOAD_URL_EXPIRY || '300', 10);
 
 export const TURN_SERVER_URLS = process.env.TURN_SERVER_URLS || '';

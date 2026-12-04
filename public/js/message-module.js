@@ -172,6 +172,41 @@
       return actions;
     }
 
+    function showExpiredAttachment(el) {
+      const info = el.querySelector('.attachment-expiry');
+      if (!info) return;
+      el.querySelector('.msg-file-card')?.remove();
+      const image = el.querySelector('.msg-img');
+      const lightbox = document.getElementById('lightboxImg');
+      if (image && lightbox && lightbox.src === image.src) {
+        lightbox.removeAttribute('src');
+        document.getElementById('lightbox').style.display = 'none';
+      }
+      el.querySelector('.msg-image-wrapper')?.remove();
+      el.querySelector('.msg-img-name')?.remove();
+      info.textContent = info.dataset.name + ' · 附件已过期';
+      delete info.dataset.expiresAt;
+    }
+
+    let expiryTimer;
+    let nextExpiry = Infinity;
+    function scheduleExpiry(time) {
+      if (time >= nextExpiry) return;
+      clearTimeout(expiryTimer);
+      nextExpiry = time;
+      expiryTimer = setTimeout(refreshExpiredAttachments, Math.min(time - Date.now(), 2147483647));
+    }
+    function refreshExpiredAttachments() {
+      clearTimeout(expiryTimer);
+      nextExpiry = Infinity;
+      for (const info of document.querySelectorAll('.attachment-expiry[data-expires-at]')) {
+        const time = Number(info.dataset.expiresAt);
+        if (time <= Date.now()) showExpiredAttachment(info.parentElement);
+        else scheduleExpiry(time);
+      }
+    }
+    document.addEventListener('visibilitychange', refreshExpiredAttachments);
+
     function applyMessageToElement(el, message) {
       el.classList.remove('me', 'other', 'recalled', 'msg-image', 'msg-file');
       const isMe = message.sender === state.myId;
@@ -193,6 +228,7 @@
       el.dataset.receiver = message.receiver;
 
       // 清除旧内容
+      el.querySelector('.attachment-expiry')?.remove();
       el.querySelector('.msg-text')?.remove();
       el.querySelector('.msg-image-wrapper')?.remove();
       el.querySelector('.msg-img-name')?.remove();
@@ -230,12 +266,15 @@
         el.appendChild(quoteEl);
       }
 
+      const attachment = !isRecalled && parseFileContent(message);
+      const expiresAt = attachment && Number(attachment.expiresAt);
+      const expired = expiresAt > 0 && expiresAt <= Date.now();
       if (isRecalled) {
         const textEl = document.createElement('div');
         textEl.className = 'msg-text';
         textEl.innerText = getMessageDisplayText(message);
         el.appendChild(textEl);
-      } else if (message.msgType === 'image') {
+      } else if (!expired && message.msgType === 'image') {
         el.classList.add('msg-image');
         const file = parseFileContent(message);
         const imgWrapper = document.createElement('div');
@@ -273,7 +312,7 @@
           nameEl.innerText = file.name;
           el.appendChild(nameEl);
         }
-      } else if (message.msgType === 'file') {
+      } else if (!expired && message.msgType === 'file') {
         el.classList.add('msg-file');
         const file = parseFileContent(message);
         const card = document.createElement('a');
@@ -293,7 +332,7 @@
           '<i class="fa-solid fa-download msg-file-download"></i>';
 
         el.appendChild(card);
-      } else {
+      } else if (!expired) {
         el.classList.add('msg-text-only');
         const textEl = document.createElement('div');
         textEl.className = 'msg-text';
@@ -301,6 +340,16 @@
         el.appendChild(textEl);
       }
 
+      if (expiresAt > 0) {
+        const info = document.createElement('small');
+        info.className = 'attachment-expiry';
+        info.dataset.name = attachment.name || '附件';
+        info.dataset.expiresAt = String(expiresAt);
+        info.textContent = '有效至 ' + new Date(expiresAt).toLocaleString('zh-CN', { hour12: false });
+        el.appendChild(info);
+        if (expired) showExpiredAttachment(el);
+        else scheduleExpiry(expiresAt);
+      }
       let metaEl = el.querySelector('.msg-meta');
       if (!metaEl) {
         metaEl = document.createElement('div');

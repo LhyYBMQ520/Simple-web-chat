@@ -103,21 +103,17 @@ STORAGE_ENDPOINT=https://<your-account-id>.r2.cloudflarestorage.com
 STORAGE_BUCKET=chat-files
 STORAGE_ACCESS_KEY=<your-access-key>
 STORAGE_SECRET_KEY=<your-secret-key>
-STORAGE_PUBLIC_URL=https://cdn.yourdomain.com  # 自定义域名需绑定到存储桶；若未绑定需手动在地址后追加桶名（如 /chat-files）
 STORAGE_REGION=auto
 MAX_FILE_SIZE=10485760
 UPLOAD_URL_EXPIRY=300
+FILE_RETENTION_DAYS=14
 ```
 
 > **获取 R2 凭据**：Cloudflare 控制台 → R2 → 创建存储桶 → 管理 API 令牌。Access Key 和 Secret Key 在 API 令牌页面获取。
 
 配置完成后，还需在 R2 控制台处理以下两项：
 
-#### 3.1 配置公开读取地址（图片预览需要）
-
-开发环境可开启存储桶的 Public Development URL（`r2.dev`，有速率限制），生产环境建议绑定自定义域名，并将该地址填入 `STORAGE_PUBLIC_URL`。普通文件下载使用预签名 GET URL，不依赖公开读取权限。
-
-#### 3.2 配置 CORS 策略
+#### 3.1 配置 CORS 策略
 
 存储桶 → Settings → CORS Policy → Add CORS Policy → 切换到 **JSON** 标签页，粘贴：
 
@@ -318,6 +314,7 @@ Simple-web-chat/
 ├── README.md                       # 项目说明
 ├── LICENSE                         # MIT 许可证
 ├── db/                             # 分类数据库目录（运行时生成）
+│   ├── attachments/                # 独立的附件登记与删除重试库
 │   ├── guest-chats/                # 游客与游客之间的聊天数据库
 │   ├── account-chats/              # 永久账号之间的聊天数据库
 │   ├── accounts/                   # 永久账号公钥与账号资料
@@ -453,14 +450,18 @@ Simple-web-chat/
 | `account-chats/YYYY/MM/DD/` | 永久账号单聊的新图片和文件 |
 | `chat/YYYY/MM/DD/` | 旧版单聊附件，历史消息继续使用保存的原始地址和对象键 |
 
-后续群文件规划使用 `groups/<群ID>/`。如需设置游客附件过期，请将桶生命周期规则的匹配前缀限定为 `guest-chats/`。
+后端在 `db/attachments/attachments.db` 登记新附件。游客和永久账号的单聊附件从服务端确认上传成功起默认保留 14 天。修改 `FILE_RETENTION_DAYS` 并重启只影响之后确认的附件。聊天记录保留文件名和到期时间，旧版未登记的文件沿用原有访问方式。
+
+服务启动时和运行中每 5 分钟检查登记库。附件到期、消息撤回和管理员删除都会安排删除 R2 对象，失败后重试。未确认的上传在 PUT 链接失效并经过 1 小时宽限期后清理。备份或还原聊天数据库时请同时包含附件登记库。
+
+受管图片预览和普通下载均由后端检查有效期，过期返回 HTTP 410。签名链接最多有效至附件到期。若需要限制直接访问，请使用私有桶；已有公开域名仍可直接读取尚未物理删除的对象。
 
 #### 上传
 
 1. 前端检查 `file.size` 是否超限，超限直接拦截
 2. 客户端 `POST /api/upload/presign` 获取预签名上传 URL（后端也会校验 fileSize）
 3. 客户端 `PUT` 文件到对象存储（直传 R2）
-4. 客户端发送 `file_message` WebSocket 消息通知接收方
+4. 客户端发送 `file_message`。后端核对上传者和会话，通过 R2 HEAD 确认实际大小，再将附件绑定到消息并通知接收方
 
 #### 下载
 
@@ -471,11 +472,11 @@ Simple-web-chat/
 ```javascript
 // 请求预签名上传 URL
 POST /api/upload/presign
-{ fileName: "photo.jpg", contentType: "image/jpeg", fileSize: 1024000, uid: "游客UID" }
+{ fileName: "photo.jpg", contentType: "image/jpeg", fileSize: 1024000, uid: "游客UID", to: "对方UID" }
 // 永久账号传自己的 uid 和登录获得的 authToken
 
 // 响应
-{ uploadUrl: "https://...", publicUrl: "https://...", fileKey: "guest-chats/2026/05/10/...", headers: {...} }
+{ uploadUrl: "https://...", publicUrl: "/api/download?preview=1&key=...", fileKey: "guest-chats/2026/05/10/...", headers: {...} }
 
 // 请求下载（同源，download 属性生效）
 GET /api/download?key=guest-chats/2026/05/10/...&name=photo.jpg

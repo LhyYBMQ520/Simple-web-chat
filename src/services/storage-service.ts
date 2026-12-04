@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import crypto from 'node:crypto';
 import {
@@ -6,7 +6,6 @@ import {
   STORAGE_BUCKET,
   STORAGE_ACCESS_KEY,
   STORAGE_SECRET_KEY,
-  STORAGE_PUBLIC_URL,
   STORAGE_REGION,
   UPLOAD_URL_EXPIRY
 } from '../config/constants.js';
@@ -17,23 +16,18 @@ export interface PresignedUploadResult {
   uploadUrl: string;
   publicUrl: string;
   fileKey: string;
+  headers: Record<string, string>;
 }
 
 export interface StorageService {
   generateUploadUrl(prefix: DirectChatPrefix, fileName: string, contentType: string): Promise<PresignedUploadResult>;
-  generateDownloadUrl(fileKey: string, fileName: string): Promise<string>;
+  getObjectInfo(fileKey: string): Promise<{size: number; contentType: string}>;
+  generateDownloadUrl(fileKey: string, fileName: string, ttl?: number, inline?: boolean): Promise<string>;
   deleteFile(fileKey: string): Promise<void>;
-  buildPublicUrl(fileKey: string): string;
   isConfigured(): boolean;
 }
 
-function normalizePublicUrl(raw: string): string {
-  if (!raw) return '';
-  return raw.replace(/\/+$/, '');
-}
-
 export function createStorageService(): StorageService {
-  const publicUrl = normalizePublicUrl(STORAGE_PUBLIC_URL);
   const configured = !!(STORAGE_ACCESS_KEY && STORAGE_SECRET_KEY && STORAGE_BUCKET);
 
   const client = configured
@@ -50,17 +44,6 @@ export function createStorageService(): StorageService {
 
   function isConfigured(): boolean {
     return configured;
-  }
-
-  function buildPublicUrl(fileKey: string): string {
-    const needsBucketPath = publicUrl
-      && publicUrl.includes('r2.dev')
-      && !publicUrl.endsWith('/' + STORAGE_BUCKET);
-
-    const baseUrl = publicUrl
-      ? (needsBucketPath ? `${publicUrl}/${STORAGE_BUCKET}` : publicUrl)
-      : `${STORAGE_ENDPOINT}/${STORAGE_BUCKET}`;
-    return `${baseUrl}/${fileKey}`;
   }
 
   function generateFileKey(prefix: DirectChatPrefix, fileName: string): string {
@@ -97,17 +80,22 @@ export function createStorageService(): StorageService {
       { expiresIn: UPLOAD_URL_EXPIRY }
     );
 
-    const finalPublicUrl = buildPublicUrl(fileKey);
-
     return {
       uploadUrl: uploadUrl.toString(),
-      publicUrl: finalPublicUrl,
+      publicUrl: '/api/download?preview=1&key=' + encodeURIComponent(fileKey),
       fileKey,
       headers: { 'Content-Disposition': disposition }
-    } as PresignedUploadResult & { headers: Record<string, string> };
+    };
   }
 
-  async function generateDownloadUrl(fileKey: string, fileName: string): Promise<string> {
+  async function getObjectInfo(fileKey: string) {
+    if (!client) throw new Error('对象存储未配置');
+    const object = await client.send(new HeadObjectCommand({ Bucket: STORAGE_BUCKET, Key: fileKey }));
+    if (object.ContentLength === undefined) throw new Error('无法确认附件大小');
+    return { size: object.ContentLength, contentType: object.ContentType || 'application/octet-stream' };
+  }
+
+  async function generateDownloadUrl(fileKey: string, fileName: string, ttl = UPLOAD_URL_EXPIRY, inline = false): Promise<string> {
     if (!client) {
       throw new Error('对象存储未配置，请设置环境变量');
     }
@@ -121,9 +109,10 @@ export function createStorageService(): StorageService {
       new GetObjectCommand({
         Bucket: STORAGE_BUCKET,
         Key: fileKey,
-        ResponseContentDisposition: disposition
+        ResponseContentDisposition: inline ? 'inline' : disposition,
+        ResponseCacheControl: 'private, no-store'
       }),
-      { expiresIn: UPLOAD_URL_EXPIRY }
+      { expiresIn: ttl }
     );
 
     return url.toString();
@@ -142,9 +131,9 @@ export function createStorageService(): StorageService {
 
   return {
     generateUploadUrl,
+    getObjectInfo,
     generateDownloadUrl,
     deleteFile,
-    buildPublicUrl,
     isConfigured
   };
 }
