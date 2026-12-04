@@ -11,7 +11,10 @@
       const resp = await fetch('/api/upload/presign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileName, contentType, fileSize })
+        body: JSON.stringify({
+          fileName, contentType, fileSize, uid: state.myId,
+          authToken: state.identityType === 'permanent' ? state.accountSessionToken : undefined
+        })
       });
 
       if (!resp.ok) {

@@ -445,6 +445,16 @@ Simple-web-chat/
 
 文件采用**预签名 URL 直传**方式，上传和下载均不经过应用服务器中转文件流量：
 
+单聊附件按身份存入同一个 R2 桶，前缀与本地会话数据库的目录名一致。
+
+| 对象键前缀 | 用途 |
+|---|---|
+| `guest-chats/YYYY/MM/DD/` | 游客单聊的新图片和文件 |
+| `account-chats/YYYY/MM/DD/` | 永久账号单聊的新图片和文件 |
+| `chat/YYYY/MM/DD/` | 旧版单聊附件，历史消息继续使用保存的原始地址和对象键 |
+
+后续群文件规划使用 `groups/<群ID>/`。如需设置游客附件过期，请将桶生命周期规则的匹配前缀限定为 `guest-chats/`。
+
 #### 上传
 
 1. 前端检查 `file.size` 是否超限，超限直接拦截
@@ -461,13 +471,14 @@ Simple-web-chat/
 ```javascript
 // 请求预签名上传 URL
 POST /api/upload/presign
-{ fileName: "photo.jpg", contentType: "image/jpeg", fileSize: 1024000 }
+{ fileName: "photo.jpg", contentType: "image/jpeg", fileSize: 1024000, uid: "游客UID" }
+// 永久账号传自己的 uid 和登录获得的 authToken
 
 // 响应
-{ uploadUrl: "https://...", publicUrl: "https://...", fileKey: "chat/2026/05/10/...", headers: {...} }
+{ uploadUrl: "https://...", publicUrl: "https://...", fileKey: "guest-chats/2026/05/10/...", headers: {...} }
 
 // 请求下载（同源，download 属性生效）
-GET /api/download?key=chat/2026/05/10/...&name=photo.jpg
+GET /api/download?key=guest-chats/2026/05/10/...&name=photo.jpg
 → 307 Redirect → R2 预签名 URL（含 response-content-disposition）
 
 // 文件消息（通过 WebSocket 发送）

@@ -173,7 +173,19 @@ app.post('/api/upload/presign', async (req, res) => {
       return;
     }
 
-    const { fileName, contentType, fileSize } = req.body;
+    const { fileName, contentType, fileSize, uid, authToken } = req.body;
+    if (typeof uid !== 'string' || !uid) {
+      res.status(400).json({ error: '缺少上传者身份，请刷新页面后重试' });
+      return;
+    }
+    const isPermanent = uid.startsWith('p_');
+    const authorized = isPermanent
+      ? typeof authToken === 'string' && accountService.verifySession(authToken, uid)
+      : !uidService.isUIDExpired(uid);
+    if (!authorized) {
+      res.status(401).json({ error: '上传身份已失效，请重新连接后重试' });
+      return;
+    }
     if (!fileName || !contentType) {
       res.status(400).json({ error: '缺少 fileName 或 contentType' });
       return;
@@ -193,7 +205,7 @@ app.post('/api/upload/presign', async (req, res) => {
     }
 
     console.log(`[上传预签名] 请求: fileName=${fileName} contentType=${contentType}`);
-    const result = await storageService.generateUploadUrl(fileName, contentType);
+    const result = await storageService.generateUploadUrl(isPermanent ? 'account-chats' : 'guest-chats', fileName, contentType);
     console.log(`[上传预签名] 成功: fileKey=${result.fileKey}`);
     console.log(`[上传预签名] uploadUrl(前120字): ${result.uploadUrl.substring(0, 120)}...`);
     console.log(`[上传预签名] publicUrl: ${result.publicUrl}`);

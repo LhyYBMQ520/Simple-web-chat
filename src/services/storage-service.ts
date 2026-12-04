@@ -11,6 +11,8 @@ import {
   UPLOAD_URL_EXPIRY
 } from '../config/constants.js';
 
+type DirectChatPrefix = 'guest-chats' | 'account-chats';
+
 export interface PresignedUploadResult {
   uploadUrl: string;
   publicUrl: string;
@@ -18,7 +20,7 @@ export interface PresignedUploadResult {
 }
 
 export interface StorageService {
-  generateUploadUrl(fileName: string, contentType: string): Promise<PresignedUploadResult>;
+  generateUploadUrl(prefix: DirectChatPrefix, fileName: string, contentType: string): Promise<PresignedUploadResult>;
   generateDownloadUrl(fileKey: string, fileName: string): Promise<string>;
   deleteFile(fileKey: string): Promise<void>;
   buildPublicUrl(fileKey: string): string;
@@ -61,7 +63,7 @@ export function createStorageService(): StorageService {
     return `${baseUrl}/${fileKey}`;
   }
 
-  function generateFileKey(fileName: string): string {
+  function generateFileKey(prefix: DirectChatPrefix, fileName: string): string {
     const date = new Date();
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -70,15 +72,15 @@ export function createStorageService(): StorageService {
     const safeName = fileName
       .replace(/[^a-zA-Z0-9._-]/g, '_')
       .substring(0, 64);
-    return `chat/${y}/${m}/${d}/${random}_${safeName}`;
+    return `${prefix}/${y}/${m}/${d}/${random}_${safeName}`;
   }
 
-  async function generateUploadUrl(fileName: string, contentType: string): Promise<PresignedUploadResult> {
+  async function generateUploadUrl(prefix: DirectChatPrefix, fileName: string, contentType: string): Promise<PresignedUploadResult> {
     if (!client) {
       throw new Error('对象存储未配置，请设置环境变量');
     }
 
-    const fileKey = generateFileKey(fileName);
+    const fileKey = generateFileKey(prefix, fileName);
 
     const encodedName = encodeURIComponent(fileName)
       .replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());

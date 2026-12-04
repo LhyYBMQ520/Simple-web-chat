@@ -142,3 +142,4 @@ vite.config.ts.timestamp-*
 /.claude
 HANDOFF.md
 代办.md
+AGENTS.md
