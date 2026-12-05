@@ -430,6 +430,7 @@
       updatePermanentProfileUI();
       uidModule.updateUIDDisplay(state);
     }
+    refreshCallPeerLabel(profile.id);
     render();
   }
 
@@ -582,7 +583,7 @@
     if (!webrtcModule || !webrtcUIModule) return;
     if (d.from && d.callType) {
       webrtcModule.handleIncomingCall(d.from, d.callType);
-      webrtcUIModule.showIncomingCallPrompt(d.from, d.callType);
+      webrtcUIModule.showIncomingCallPrompt(sessionModule.getDisplayName(d.from), d.callType);
     }
   }
 
@@ -629,11 +630,14 @@
   // === WebRTC UI callbacks ===
 
   function getCurrentCallPeerLabel() {
-    var callInfo = webrtcModule && webrtcModule.getCallState ? webrtcModule.getCallState() : null;
-    var peerId = callInfo && callInfo.callPeerId || state.current;
-    if (!peerId) return '聊天：--';
-    var remark = state.remarks && state.remarks[peerId];
-    return '聊天：' + (remark ? '(' + remark + ') ' : '') + peerId;
+    const peerId = webrtcModule.getCallState().callPeerId;
+    return peerId ? sessionModule.getDisplayName(peerId) : '--';
+  }
+
+  function refreshCallPeerLabel(peerId) {
+    if (webrtcModule?.getCallState().callPeerId === peerId && peerId) {
+      webrtcUIModule.updatePeerLabel(sessionModule.getDisplayName(peerId));
+    }
   }
 
   function onCallStateChange(callState, callType) {
@@ -726,6 +730,7 @@
     onRenderSessions: render,
     onPersistRemarks: function (peerId, remark) {
       appStateModule.persistRemarks(state);
+      refreshCallPeerLabel(peerId);
       if (state.identityType === 'permanent' && peerId && peerId.startsWith('p_')) {
         wsModule.updateRemark(peerId, remark || null);
       }

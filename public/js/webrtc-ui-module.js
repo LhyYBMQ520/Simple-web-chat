@@ -23,7 +23,9 @@
 
     function updatePeerLabel(peerLabel) {
       var el = document.getElementById('callPeerLabel');
-      if (el) el.textContent = peerLabel || '';
+      if (el) el.textContent = peerLabel ? '聊天：' + peerLabel : '';
+      var caller = getPrompt()?.querySelector('.call-incoming-id');
+      if (caller) caller.textContent = '来自：' + peerLabel;
     }
 
     function updateScreenVideoRole() {
@@ -687,7 +689,7 @@
       return renderAudioOutputMenu();
     }
 
-    function showIncomingCallPrompt(fromId, callType) {
+    function showIncomingCallPrompt(peerLabel, callType) {
       var prompt = getPrompt();
       if (!prompt) return;
 
@@ -696,12 +698,13 @@
 
       prompt.innerHTML = '' +
         '<div class="call-incoming-header"><i class="fa-solid ' + typeIcon + '"></i> 收到' + typeLabel + '请求</div>' +
-        '<div class="call-incoming-id">来自: ' + fromId + '</div>' +
+        '<div class="call-incoming-id"></div>' +
         '<div class="call-incoming-actions">' +
           '<button class="call-incoming-accept" id="callAcceptBtn" title="接听"><i class="fa-solid fa-phone"></i></button>' +
           '<button class="call-incoming-reject" id="callRejectBtn" title="拒绝"><i class="fa-solid fa-phone-slash"></i></button>' +
         '</div>';
 
+      updatePeerLabel(peerLabel);
       prompt.style.display = 'flex';
 
       document.getElementById('callAcceptBtn').onclick = function () {
@@ -832,6 +835,7 @@
     }
 
     return {
+      updatePeerLabel: updatePeerLabel,
       showOverlay: showOverlay,
       hideOverlay: hideOverlay,
       minimizeCallWindow: minimizeCallWindow,

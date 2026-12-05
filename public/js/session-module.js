@@ -21,7 +21,7 @@
 
     function getDisplayName(id) {
       const label = getPeerLabel(id);
-      return state.remarks[id] ? `(${escapeHtml(state.remarks[id])}) ${escapeHtml(label)}` : escapeHtml(label);
+      return state.remarks[id] ? `(${state.remarks[id]}) ${label}` : label;
     }
 
     function updateChatHeader() {
@@ -29,7 +29,7 @@
 
       const isOnline = state.onlineUsers.includes(state.current);
       const dotColor = isOnline ? '#2ecc71' : '#e74c3c';
-      const displayName = getDisplayName(state.current);
+      const displayName = escapeHtml(getDisplayName(state.current));
 
       const isInCall = state.webrtc && state.webrtc.callState !== 'idle';
       const turnAvailable = typeof isTurnConfigured === 'function' && isTurnConfigured();
@@ -118,7 +118,7 @@
       const html = state.sessions.map(i => {
         const isOnline = state.onlineUsers.includes(i);
         const dotColor = isOnline ? '#2ecc71' : '#e74c3c';
-        const displayName = getDisplayName(i);
+        const displayName = escapeHtml(getDisplayName(i));
         const hasUnread = state.unreadCount[i] && state.unreadCount[i] > 0;
 
         return `
@@ -222,6 +222,7 @@
     }
 
     return {
+      getDisplayName,
       updateChatHeader,
       renderSessions,
       showContextMenu,

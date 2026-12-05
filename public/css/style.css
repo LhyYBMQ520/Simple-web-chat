@@ -2010,19 +2010,19 @@ button:hover {
 
 /* ===== Call Overlay ===== */
 .call-overlay {
+  --call-canvas: #e2e8f0;
+  --call-border: #cbd5e1;
+  --call-text: #1e293b;
+  --call-secondary: #475569;
   position: fixed;
   top: 0; left: 0; right: 0; bottom: 0;
   z-index: 5000;
-  background: rgba(15, 23, 42, 0.95);
+  background: #f8fafc;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 16px;
-}
-
-.call-overlay-audio {
-  background: rgba(15, 23, 42, 0.97);
 }
 
 .call-window-actions {
@@ -2040,32 +2040,32 @@ button:hover {
 .call-focus-exit-btn {
   width: 42px;
   height: 42px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--call-border);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  background: rgba(15, 23, 42, 0.62);
-  color: #fff;
+  background: #fff;
+  color: var(--call-text);
   font-size: 16px;
   cursor: pointer;
   touch-action: manipulation;
-  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
   transition: background 0.2s, transform 0.2s;
 }
 
 .call-window-action-btn:hover,
 .call-window-restore-btn:hover,
 .call-focus-exit-btn:hover {
-  background: rgba(51, 65, 85, 0.92);
+  background: #e2e8f0;
   transform: translateY(-1px);
 }
 
 .call-window-action-btn:disabled,
 .call-window-action-btn:disabled:hover {
   opacity: 0.45;
-  background: rgba(15, 23, 42, 0.62);
+  background: #fff;
   cursor: not-allowed;
   transform: none;
 }
@@ -2086,13 +2086,13 @@ button:hover {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  color: #fff;
+  color: var(--call-text);
 }
 
 .call-peer-label {
   max-width: min(80vw, 720px);
   overflow: hidden;
-  color: rgba(255, 255, 255, 0.82);
+  color: var(--call-secondary);
   font-size: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2105,13 +2105,13 @@ button:hover {
 
 .call-duration {
   font-size: 14px;
-  opacity: 0.8;
+  color: var(--call-secondary);
   font-variant-numeric: tabular-nums;
 }
 
 .call-conn-info {
   font-size: 12px;
-  opacity: 0.7;
+  color: var(--call-secondary);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2121,7 +2121,6 @@ button:hover {
 
 .call-quality-stats {
   flex-basis: 100%;
-  color: rgba(255, 255, 255, 0.85);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -2135,23 +2134,23 @@ button:hover {
 }
 
 .call-conn-mode.host {
-  background: rgba(34, 197, 94, 0.25);
-  color: #4ade80;
+  background: #dcfce7;
+  color: #166534;
 }
 
 .call-conn-mode.srflx {
-  background: rgba(59, 130, 246, 0.25);
-  color: #93c5fd;
+  background: #dbeafe;
+  color: #1e40af;
 }
 
 .call-conn-mode.relay-udp {
-  background: rgba(251, 191, 36, 0.25);
-  color: #fde68a;
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .call-conn-mode.relay-tcp {
-  background: rgba(239, 68, 68, 0.25);
-  color: #fca5a5;
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 /* ===== Video Containers ===== */
@@ -2160,7 +2159,7 @@ button:hover {
   width: 100%;
   max-width: 800px;
   aspect-ratio: 16 / 9;
-  background: #1e293b;
+  background: var(--call-canvas);
   border-radius: 12px;
   overflow: hidden;
 }
@@ -2173,7 +2172,7 @@ button:hover {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: #0f172a;
+  background: var(--call-canvas);
 }
 
 .call-local-video {
@@ -2183,9 +2182,9 @@ button:hover {
   width: 160px;
   height: 90px;
   border-radius: 8px;
-  border: 2px solid rgba(255,255,255,0.3);
+  border: 2px solid #fff;
   object-fit: cover;
-  background: #1e293b;
+  background: var(--call-canvas);
   cursor: pointer;
 }
 
@@ -2223,7 +2222,8 @@ button:hover {
   align-items: center;
   gap: 16px;
   padding: 12px 24px;
-  background: rgba(255,255,255,0.08);
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.1);
   border-radius: 40px;
 }
 
@@ -2240,11 +2240,11 @@ button:hover {
   width: min(300px, calc(100vw - 24px));
   min-width: 0;
   padding: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--call-border);
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.98);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-  color: #fff;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  color: var(--call-text);
   transform: translateX(-50%);
 }
 
@@ -2260,15 +2260,19 @@ button:hover {
   align-items: center;
   gap: 9px;
   background: transparent;
-  color: rgba(255, 255, 255, 0.9);
+  color: var(--call-text);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
 
-.call-audio-output-option:hover,
+.call-audio-output-option:hover {
+  background: #f1f5f9;
+}
+
 .call-audio-output-option.active {
-  background: rgba(255, 255, 255, 0.12);
+  background: #dbeafe;
+  color: #1e40af;
 }
 
 .call-audio-output-option span {
@@ -2282,7 +2286,7 @@ button:hover {
   position: relative;
   z-index: 1;
   padding: 9px 10px;
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--call-secondary);
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -2300,13 +2304,13 @@ button:hover {
   padding: 0;
   margin: 0;
   transition: all 0.2s;
-  background: rgba(255,255,255,0.15);
-  color: #fff;
+  background: #f1f5f9;
+  color: var(--call-text);
   font-size: 18px;
 }
 
 .call-ctrl-btn:hover {
-  background: rgba(255,255,255,0.25);
+  background: #e2e8f0;
 }
 
 .call-ctrl-btn:disabled {
@@ -2316,16 +2320,17 @@ button:hover {
 
 .call-ctrl-btn.muted,
 .call-ctrl-btn.video-off {
-  background: rgba(239, 68, 68, 0.8);
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 .call-ctrl-end {
-  background: #ef4444;
+  background: #dc2626;
   color: #fff;
 }
 
 .call-ctrl-end:hover {
-  background: #dc2626;
+  background: #b91c1c;
 }
 
 /* ===== Minimized Call Window ===== */
@@ -2338,11 +2343,11 @@ button:hover {
   height: auto;
   padding: 0;
   gap: 0;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--call-border);
   border-radius: 14px;
   overflow: hidden;
-  background: rgba(15, 23, 42, 0.98);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.38);
+  background: #fff;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -2374,6 +2379,7 @@ button:hover {
   padding: 0;
   gap: 0;
   background: transparent;
+  box-shadow: none;
 }
 
 .call-window-minimized .call-controls > #callEndBtn,
@@ -2496,7 +2502,7 @@ button:hover {
   gap: 0;
   border: 0;
   border-radius: 0;
-  background: #000;
+  background: var(--call-canvas);
 }
 
 .call-window-focus .call-window-restore-btn,
@@ -2530,7 +2536,7 @@ button:hover {
   max-width: none;
   border-radius: 0;
   display: block !important;
-  background: #000;
+  background: var(--call-canvas);
 }
 
 .call-window-focus.call-type-video .call-remote-video,
