@@ -2,9 +2,7 @@
   function createSessionModule(options) {
     const {
       state,
-      onSelect,
       onConfirmDelete,
-      onBackToSessions,
       onRenderSessions,
       onPersistRemarks,
       isTurnConfigured
@@ -114,51 +112,6 @@
       if (menu) menu.removeAttribute('open');
     });
 
-    function renderSessions() {
-      const html = state.sessions.map(i => {
-        const isOnline = state.onlineUsers.includes(i);
-        const dotColor = isOnline ? '#2ecc71' : '#e74c3c';
-        const displayName = escapeHtml(getDisplayName(i));
-        const hasUnread = state.unreadCount[i] && state.unreadCount[i] > 0;
-
-        return `
-          <div class="session ${state.current === i ? 'active' : ''}" onclick="select('${i}')" oncontextmenu="showContextMenu(event, '${i}')" style="position:relative;">
-            <div class="session-main">
-              <span style="
-                width:10px;
-                height:10px;
-                border-radius:50%;
-                background:${dotColor};
-                display:inline-block;
-                flex-shrink:0;
-              "></span>
-              <i class="fa-solid fa-user"></i>
-              <span class="session-name">${displayName}</span>
-            </div>
-
-            <div class="del-btn" onclick="event.stopPropagation(); confirmDelete('${i}')">
-              <i class="fa-solid fa-xmark"></i>
-            </div>
-
-            ${hasUnread ? `
-              <span style="
-                position:absolute;
-                top:4px;
-                right:4px;
-                width:10px;
-                height:10px;
-                background:#ef4444;
-                border-radius:50%;
-              "></span>
-            ` : ''}
-          </div>
-        `;
-      }).join('') || '<div style="color:#999;text-align:center">暂无会话</div>';
-
-      document.getElementById('sessions').innerHTML = html;
-      updateChatHeader();
-    }
-
     function showContextMenu(event, id) {
       event.preventDefault();
       state.contextMenuTargetId = id;
@@ -167,18 +120,40 @@
       if (oldMenu) oldMenu.remove();
 
       const menu = document.createElement('div');
-      menu.className = 'context-menu';
-      menu.style.left = event.clientX + 'px';
-      menu.style.top = event.clientY + 'px';
+      menu.className = 'context-menu workspace-context-menu';
+      const trigger = event.type === 'click' ? event.currentTarget : null;
+      const anchor = trigger?.getBoundingClientRect();
+      const left = anchor ? anchor.left : event.clientX;
+      const top = anchor ? anchor.bottom + 4 : event.clientY;
       menu.innerHTML = `
-        <div class="context-menu-item" onclick="openRemarkModal('${id}')">
+        <div class="context-menu-item" role="button" tabindex="0">
           <i class="fa-solid fa-pen"></i> 设置备注
         </div>
-        <div class="context-menu-item" onclick="confirmDelete('${id}'); closeContextMenu()">
+        <div class="context-menu-item" role="button" tabindex="0">
           <i class="fa-solid fa-trash"></i> 删除会话
         </div>
       `;
+      menu.firstElementChild.addEventListener('click', () => openRemarkModal(id));
+      menu.lastElementChild.addEventListener('click', () => {
+        onConfirmDelete(id);
+        closeContextMenu();
+      });
+      menu.querySelectorAll('.context-menu-item').forEach(item => {
+        item.addEventListener('keydown', key => {
+          if (key.key !== 'Enter' && key.key !== ' ') return;
+          key.preventDefault();
+          item.click();
+        });
+      });
+      menu.addEventListener('keydown', key => {
+        if (key.key !== 'Escape') return;
+        closeContextMenu();
+        trigger?.focus();
+      });
       document.body.appendChild(menu);
+      menu.style.left = Math.max(8, Math.min(left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+      menu.style.top = Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+      if (trigger) menu.firstElementChild.focus();
 
       setTimeout(() => {
         document.addEventListener('click', closeContextMenu, { once: true });
@@ -224,15 +199,10 @@
     return {
       getDisplayName,
       updateChatHeader,
-      renderSessions,
       showContextMenu,
       closeContextMenu,
-      openRemarkModal,
       closeRemarkModal,
-      confirmRemark,
-      onSelect,
-      onConfirmDelete,
-      onBackToSessions
+      confirmRemark
     };
   }
 

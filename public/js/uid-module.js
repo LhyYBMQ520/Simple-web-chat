@@ -19,6 +19,12 @@
     updateUIDDisplay();
   }
 
+  function getOwnIdentity(state) {
+    const nickname = state.identityType === 'permanent' && state.accountDisplayMode === 'nickname'
+      ? state.accountDisplayName || '' : '';
+    return { label: nickname || state.myId, nickname };
+  }
+
   function updateUIDDisplay(state) {
     const element = document.getElementById('myId');
     let statusText = '';
@@ -42,10 +48,8 @@
       statusColor = '#2ecc71';
     }
 
-    const accountLabel = state.identityType === 'permanent' && state.accountDisplayName && state.accountDisplayMode === 'nickname'
-      ? state.accountDisplayName : state.myId;
     element.innerHTML = `
-      <span class="identity-value" title="${state.myId}">${accountLabel}</span>
+      <span class="identity-value"></span>
       <span class="identity-status" style="
         display: inline-block;
         background: ${statusColor};
@@ -59,6 +63,9 @@
         <i class="fa-solid fa-copy"></i>
       </button>
     `;
+    const value = element.querySelector('.identity-value');
+    value.title = state.myId;
+    value.textContent = state.myId;
   }
 
   function startUIDStatusUpdater(state, updateUIDDisplay) {
@@ -131,6 +138,7 @@
 
   global.ChatUIDModule = {
     initID,
+    getOwnIdentity,
     updateUIDDisplay,
     startUIDStatusUpdater,
     copyMyId

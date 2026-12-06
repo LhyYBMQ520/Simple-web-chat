@@ -4,6 +4,7 @@
   const accountModule = global.ChatAccountModule;
   const messageModuleFactory = global.ChatMessageModule;
   const sessionModuleFactory = global.ChatSessionModule;
+  const workspaceModuleFactory = global.ChatWorkspaceModule;
   const wsModuleFactory = global.ChatWsModule;
   const fileUploadModuleFactory = global.ChatFileUploadModule;
   const emojiDataModule = global.ChatEmojiData;
@@ -11,7 +12,7 @@
   const webrtcModuleFactory = global.ChatWebRTCModule;
   const webrtcUIModuleFactory = global.ChatWebRTCUIModule;
 
-  if (!appStateModule || !uidModule || !accountModule || !messageModuleFactory || !sessionModuleFactory || !wsModuleFactory || !fileUploadModuleFactory || !emojiDataModule || !emojiModuleFactory) {
+  if (!appStateModule || !uidModule || !accountModule || !messageModuleFactory || !sessionModuleFactory || !workspaceModuleFactory || !wsModuleFactory || !fileUploadModuleFactory || !emojiDataModule || !emojiModuleFactory) {
     throw new Error('聊天模块加载失败，请检查 js 文件加载顺序');
   }
 
@@ -77,40 +78,27 @@
   }
 
   function render() {
-    sessionModule.renderSessions();
+    workspace.render();
+    sessionModule.updateChatHeader();
   }
 
   function addSession(id) {
     if (!state.sessions.includes(id)) {
       state.sessions.push(id);
       appStateModule.persistSessions(state);
+      const createdAt = Date.now();
+      workspace.recordActivity(id, createdAt);
       if (state.identityType === 'permanent' && id.startsWith('p_')) {
-        wsModule.updateConversation(id, state.remarks && state.remarks[id] ? state.remarks[id] : null, Date.now());
+        wsModule.updateConversation(id, state.remarks[id] || null, createdAt);
       }
       render();
     }
   }
 
-  function accept(from) {
-    wsModule.sendAccept(from);
-    addSession(from);
-    select(from);
-  }
-
-  function sendRequest() {
-    const to = document.getElementById('targetId').value.trim();
-    if (!to || to === state.myId) {
-      alert('请输入正确的对方ID');
-      return;
-    }
-
-    if (!wsModule.isOpen()) {
-      alert('连接未就绪，请稍候重试');
-      return;
-    }
-
-    wsModule.sendRequest(to);
-    alert('请求已发送！等待对方同意');
+  function acceptRequest(from) {
+    if (wsModule.sendAccept(from)) return true;
+    alert('连接未就绪，请稍候重试');
+    return false;
   }
 
   const pendingByPeer = new Map();
@@ -274,14 +262,7 @@
 
   function select(id) {
     if (window.innerWidth > 768 && state.current === id) {
-      switchComposer(null);
-      wsModule.syncActiveChatState();
-      document.getElementById('title').innerText = '请选择会话';
-      messageModule.clearMessages();
-      document.querySelector('.input-bar').style.display = 'none';
-      clearQuoteState();
-      editingMessageId = null;
-      render();
+      backToSessions();
       return;
     }
 
@@ -299,25 +280,17 @@
     state.unreadCount[id] = 0;
     render();
 
-    document.querySelector('.input-bar').style.display = 'flex';
-
-    if (window.innerWidth <= 768) {
-      document.querySelector('.sidebar').classList.add('hidden');
-      document.querySelector('.chat').classList.remove('hidden');
-    }
+    syncResponsiveLayout();
   }
 
   function backToSessions() {
     switchComposer(null);
     wsModule.syncActiveChatState();
 
-    document.querySelector('.input-bar').style.display = 'none';
-    document.querySelector('.sidebar').classList.remove('hidden');
-    document.querySelector('.chat').classList.add('hidden');
-
     document.getElementById('title').innerText = '请选择会话';
     messageModule.clearMessages();
 
+    syncResponsiveLayout();
     render();
   }
 
@@ -331,6 +304,7 @@
     const hasCurrentSession = Boolean(state.current);
 
     inputBar.style.display = hasCurrentSession ? 'flex' : 'none';
+    workspace.setChatOpen(hasCurrentSession);
 
     if (!isMobile) {
       sidebar.classList.remove('hidden');
@@ -351,20 +325,9 @@
 
     delete state.unreadCount[id];
 
-    if (state.current === id) {
-      switchComposer(null);
-      wsModule.syncActiveChatState();
-      document.getElementById('title').innerText = '请选择会话';
-      messageModule.clearMessages();
-      document.querySelector('.input-bar').style.display = 'none';
-
-      if (window.innerWidth <= 768) {
-        backToSessions();
-      }
-    }
-
+    if (state.current === id) backToSessions();
+    else render();
     discardDraft(id);
-    render();
   }
 
   function confirmDelete(id) {
@@ -396,6 +359,7 @@
     if (state.identityType === 'permanent' && Array.isArray(d.conversations)) {
       state.sessions = [];
       state.remarks = {};
+      workspace.syncActivity(d.conversations);
       d.conversations.forEach(function (conv) {
         if (!conv || typeof conv.peerId !== 'string' || !conv.peerId.startsWith('p_')) return;
         state.sessions.push(conv.peerId);
@@ -428,7 +392,8 @@
       state.accountDisplayName = profile.displayName || '';
       localStorage.setItem('chatAccountDisplayName', state.accountDisplayName);
       updatePermanentProfileUI();
-      uidModule.updateUIDDisplay(state);
+    } else {
+      refreshQuoteSenderLabels();
     }
     refreshCallPeerLabel(profile.id);
     render();
@@ -443,9 +408,11 @@
     const permanent = state.identityType === 'permanent';
     box.style.display = permanent ? 'flex' : 'none';
     if (credentialActions) credentialActions.classList.toggle('permanent', permanent);
+    workspace.updateOwnProfile();
+    refreshQuoteSenderLabels();
     input.value = state.accountDisplayName || '';
     toggle.disabled = !state.accountDisplayName;
-    toggle.innerHTML = state.accountDisplayMode === 'nickname'
+    toggle.innerHTML = uidModule.getOwnIdentity(state).nickname
       ? '<i class="fa-solid fa-id-card"></i> 显示 ID'
       : '<i class="fa-solid fa-address-card"></i> 显示昵称';
   }
@@ -485,7 +452,8 @@
   }
   function handleError(d) {
     console.error('[后端错误]', d.message);
-    if (d.message.includes('过期')) {
+    if (workspace.showRequestError(d.message)) return;
+    if (d.message.startsWith('您的 UID 已过期')) {
       state.uidStatus = 'expired';
       uidModule.updateUIDDisplay(state);
     }
@@ -493,14 +461,19 @@
   }
 
   function handleRequest(d) {
+    if (state.identityType === 'permanent') {
+      workspace.addRequest(d.from);
+      return;
+    }
     if (confirm(`${d.from.slice(0, 8)} 请求连接，是否同意？`)) {
-      accept(d.from);
+      acceptRequest(d.from);
     }
   }
 
   function handleAccepted(d) {
+    const acceptedHere = workspace.finishRequest(d.from);
     addSession(d.from);
-    select(d.from);
+    if ((state.identityType === 'guest' || acceptedHere) && state.current !== d.from) select(d.from);
   }
 
   function handleHistory(d) {
@@ -510,6 +483,8 @@
   function handleMsg(d) {
     // A delayed confirmation may arrive after the timeout has returned the draft to the tray.
     const message = d.message;
+    const peer = message ? (message.sender === state.myId ? message.receiver : message.sender) : d.from;
+    if (peer) workspace.recordActivity(peer, message?.time ?? Date.now());
     if (message?.sender === state.myId && message.fileKey) {
       const draft = pendingByPeer.get(message.receiver)?.find(item => item.uploaded?.fileKey === message.fileKey);
       if (draft && !draft.sending) {
@@ -518,6 +493,9 @@
       }
     }
     messageModule.handleIncomingRealtimeMessage(d);
+    if (peer && (peer === state.current || message?.sender === state.myId)) {
+      workspace.render();
+    }
   }
 
   function handleMessagePatched(d) {
@@ -537,19 +515,10 @@
     if (state.sessions.includes(peer)) {
       state.sessions = state.sessions.filter(item => item !== peer);
       appStateModule.persistSessions(state);
-      render();
     }
     delete state.unreadCount[peer];
-    if (state.current === peer) {
-      switchComposer(null);
-      wsModule.syncActiveChatState();
-      document.getElementById('title').innerText = '请选择会话';
-      messageModule.clearMessages();
-      document.querySelector('.input-bar').style.display = 'none';
-      if (window.innerWidth <= 768) {
-        backToSessions();
-      }
-    }
+    if (state.current === peer) backToSessions();
+    else render();
     discardDraft(peer);
   }
 
@@ -565,6 +534,7 @@
   function handleConnectionStateChange(nextState) {
     state.connectionState = nextState;
     updateConnectionStatusUI();
+    if (nextState !== 'connected') workspace.resetAcceptingRequests();
 
     // Notify WebRTC module - WebSocket reconnected, but media stream stays
     if (webrtcModule && nextState === 'connected' && webrtcModule.isCallActive()) {
@@ -724,13 +694,12 @@
 
   sessionModule = sessionModuleFactory.createSessionModule({
     state,
-    onSelect: select,
     onConfirmDelete: confirmDelete,
-    onBackToSessions: backToSessions,
     onRenderSessions: render,
     onPersistRemarks: function (peerId, remark) {
       appStateModule.persistRemarks(state);
       refreshCallPeerLabel(peerId);
+      refreshQuoteSenderLabels();
       if (state.identityType === 'permanent' && peerId && peerId.startsWith('p_')) {
         wsModule.updateRemark(peerId, remark || null);
       }
@@ -738,9 +707,21 @@
     isTurnConfigured: () => !!(webrtcModule && webrtcModule.isTurnConfigured())
   });
 
+  const workspace = workspaceModuleFactory.createChatWorkspace({
+    state,
+    getDisplayName: sessionModule.getDisplayName,
+    getOwnIdentity: () => uidModule.getOwnIdentity(state),
+    onSelect: select,
+    onOptions: sessionModule.showContextMenu,
+    onCloseOptions: sessionModule.closeContextMenu,
+    onSendRequest: id => wsModule.sendRequest(id),
+    onAcceptRequest: acceptRequest
+  });
+
   messageModule = messageModuleFactory.createMessageModule({
     state,
     messageStatus: MESSAGE_STATUS,
+    getQuoteSenderLabel,
     onEditMessage: editOwnMessage,
     onRecallMessage: recallOwnMessage,
     onQuoteMessage: quoteMessage,
@@ -877,17 +858,6 @@
   global.copyMyId = function copyMyId() {
     uidModule.copyMyId(state);
   };
-  global.select = select;
-  global.showContextMenu = function showContextMenu(event, id) {
-    sessionModule.showContextMenu(event, id);
-  };
-  global.confirmDelete = confirmDelete;
-  global.openRemarkModal = function openRemarkModal(id) {
-    sessionModule.openRemarkModal(id);
-  };
-  global.closeContextMenu = function closeContextMenu() {
-    sessionModule.closeContextMenu();
-  };
   global.closeRemarkModal = function closeRemarkModal() {
     sessionModule.closeRemarkModal();
   };
@@ -955,6 +925,26 @@
   let editingMessageId = null;
   let quotedMessage = null;
 
+  function getQuoteSenderLabel(sender) {
+    if (!sender) return '';
+    if (state.identityType === 'permanent') {
+      return sender === state.myId ? uidModule.getOwnIdentity(state).label : sessionModule.getDisplayName(sender);
+    }
+    return sender === state.myId ? '你' : sender.slice(0, 8);
+  }
+
+  function refreshQuoteSenderLabels() {
+    if (state.identityType !== 'permanent') return;
+    messageModule.refreshQuoteSenderLabels();
+    updateQuotePreviewSender(document.getElementById('quotePreviewBar'));
+  }
+
+  function updateQuotePreviewSender(bar) {
+    if (!bar || !quotedMessage) return;
+    const sender = bar.querySelector('.quote-preview-sender');
+    sender.textContent = sender.title = getQuoteSenderLabel(quotedMessage.sender);
+  }
+
   function clearQuoteState() {
     quotedMessage = null;
     var bar = document.getElementById('quotePreviewBar');
@@ -984,16 +974,17 @@
       var inputBar = document.querySelector('.input-bar');
       inputBar.parentNode.insertBefore(bar, inputBar);
     }
-    var senderLabel = quotedMessage.sender === state.myId ? '你' : (quotedMessage.sender || '').slice(0, 8);
     var contentText = quotedMessage.msgType === 'image' ? '[图片]' : quotedMessage.msgType === 'file' ? '[文件]' : quotedMessage.content;
     if (contentText && contentText.length > 50) contentText = contentText.slice(0, 50) + '...';
     bar.innerHTML =
       '<div class="quote-preview-left">' +
         '<i class="fa-solid fa-quote-left"></i>' +
-        '<span class="quote-preview-sender">' + senderLabel + '</span>' +
-        '<span class="quote-preview-content">' + (contentText || '') + '</span>' +
+        '<span class="quote-preview-sender"></span>' +
+        '<span class="quote-preview-content"></span>' +
       '</div>' +
       '<button class="quote-preview-close" title="取消引用"><i class="fa-solid fa-xmark"></i></button>';
+    updateQuotePreviewSender(bar);
+    bar.querySelector('.quote-preview-content').textContent = contentText || '';
     bar.style.display = 'flex';
     bar.querySelector('.quote-preview-close').onclick = clearQuoteState;
   }
@@ -1009,6 +1000,7 @@
     }
     uidModule.initID(state, () => uidModule.updateUIDDisplay(state));
     uidModule.startUIDStatusUpdater(state, () => uidModule.updateUIDDisplay(state));
+    workspace.enable();
     const identityLabel = document.getElementById('identityLabel');
     if (identityLabel) identityLabel.textContent = state.identityType === 'permanent' ? '我的永久账号 ID' : '我的游客 ID（24H 有效期）';
     updatePermanentProfileUI();
@@ -1024,12 +1016,13 @@
     }
     // 刚点击“创建新账号”时提醒导出凭据
     if (state.identityType === 'permanent' && typeof accountModule.consumeCredentialExportPending === 'function' && accountModule.consumeCredentialExportPending()) {
+      workspace.showView('profile');
       showCredentialExportHint();
     }
     wsModule.connect();
     render();
 
-    document.getElementById('sendRequestBtn').onclick = sendRequest;
+    document.getElementById('sendRequestBtn').onclick = workspace.submitRequest;
     document.getElementById('exportAccountBtn').onclick = async () => {
       if (state.identityType !== 'permanent') return alert('游客模式没有永久账号凭据');
       try {
@@ -1048,7 +1041,6 @@
       try {
         await accountModule.saveProfile(state, document.getElementById('accountDisplayNameInput').value);
         updatePermanentProfileUI();
-        uidModule.updateUIDDisplay(state);
         render();
       } catch (err) { alert(err.message || '昵称保存失败'); }
     };
@@ -1057,7 +1049,6 @@
       state.accountDisplayMode = state.accountDisplayMode === 'nickname' ? 'id' : 'nickname';
       localStorage.setItem('chatAccountDisplayMode', state.accountDisplayMode);
       updatePermanentProfileUI();
-      uidModule.updateUIDDisplay(state);
     };
 
     // Wire call overlay control buttons

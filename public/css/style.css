@@ -147,76 +147,6 @@ body {
   background: #fafbfc;
 }
 
-.session {
-  padding: 12px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  margin-bottom: 8px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  transition: all 0.2s;
-}
-
-.session:hover {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-}
-
-.session.active {
-  background: #eff6ff;
-  border-color: #3b82f6;
-  color: #1e40af;
-}
-
-.session i {
-  color: #64748b;
-}
-
-.session-main {
-  min-width: 0;
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  user-select: none;
-  -webkit-user-select: none;
-  -moz-user-select: none;
-  -ms-user-select: none;
-  -webkit-touch-callout: none;
-}
-
-.session-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
-
-.del-btn {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: #fef2f2;
-  cursor: pointer;
-  color: #ef4444;
-  transition: 0.2s;
-  flex-shrink: 0;
-}
-.del-btn:hover {
-  background: #ef4444;
-  color: #fff;
-}
-
 .sidebar-footer {
   padding: 15px;
   padding-bottom: calc(15px + env(safe-area-inset-bottom, 0px));
@@ -717,6 +647,7 @@ button:hover {
   font-weight: 600;
   opacity: 0.7;
   margin-bottom: 2px;
+  overflow-wrap: anywhere;
 }
 
 .msg-quote-content {
@@ -759,7 +690,11 @@ button:hover {
 .quote-preview-sender {
   font-weight: 600;
   color: #1e40af;
-  flex-shrink: 0;
+  max-width: 55%;
+  flex: 0 0 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .quote-preview-content {

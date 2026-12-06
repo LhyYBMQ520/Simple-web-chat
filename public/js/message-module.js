@@ -3,12 +3,19 @@
     const {
       state,
       messageStatus,
+      getQuoteSenderLabel,
       onEditMessage,
       onRecallMessage,
       onQuoteMessage,
       onAddSession,
       onRenderSessions
     } = options;
+
+    function refreshQuoteSenderLabels() {
+      document.querySelectorAll('#msgBox .msg-quote-sender').forEach(el => {
+        el.textContent = getQuoteSenderLabel(el.dataset.sender);
+      });
+    }
 
     function formatMsgTime(timestamp) {
       if (!timestamp) return '';
@@ -247,13 +254,15 @@
         quoteEl.className = 'msg-quote';
         const qm = message.quoteMessage;
         const isQuotedRecalled = qm.status === 'recalled';
-        const quoteSender = qm.sender === state.myId ? '你' : (qm.sender || '').slice(0, 8);
         const quoteContent = isQuotedRecalled
           ? '消息已被撤回'
           : (qm.msgType === 'image' ? '[图片]' : qm.msgType === 'file' ? '[文件]' : qm.content);
         quoteEl.innerHTML =
-          '<div class="msg-quote-header"><i class="fa-solid fa-quote-left"></i> ' + escapeHtml(quoteSender) + '</div>' +
+          '<div class="msg-quote-header"><i class="fa-solid fa-quote-left"></i> <span class="msg-quote-sender"></span></div>' +
           '<div class="msg-quote-content">' + escapeHtml(quoteContent || '') + '</div>';
+        const sender = quoteEl.querySelector('.msg-quote-sender');
+        sender.dataset.sender = qm.sender || '';
+        sender.textContent = getQuoteSenderLabel(sender.dataset.sender);
         quoteEl.title = '点击跳转到原消息';
         quoteEl.onclick = function () {
           const targetRow = document.querySelector('.msg-row[data-message-id="' + qm.id + '"]');
@@ -510,6 +519,7 @@
 
     return {
       formatFileSize,
+      refreshQuoteSenderLabels,
       clearMessages,
       renderHistoryMessages,
       handleIncomingRealtimeMessage,

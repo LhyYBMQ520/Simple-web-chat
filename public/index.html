@@ -14,7 +14,8 @@
       document.fonts.load("16px 'Noto Color Emoji'");
     }
   </script>
-  <link rel="stylesheet" href="css/style.css?v=202612051506">
+  <link rel="stylesheet" href="css/style.css?v=202612060126">
+  <link rel="stylesheet" href="css/chat-workspace.css?v=202612060101">
   <title>L Chat</title>
 </head>
 
@@ -54,9 +55,22 @@
     </div>
   </div>
   <div class="app">
+    <nav id="workspaceNav" class="workspace-nav" aria-label="聊天导航" hidden>
+      <button type="button" class="workspace-tab" data-workspace-view="sessions" aria-current="page" title="会话">
+        <i class="fa-solid fa-comment-dots" aria-hidden="true"></i><span>会话</span>
+        <span id="workspaceUnread" class="workspace-nav-badge" hidden></span>
+      </button>
+      <button type="button" class="workspace-tab" data-workspace-view="contacts" title="联系人" hidden>
+        <i class="fa-solid fa-address-book" aria-hidden="true"></i><span>联系人</span>
+        <span id="workspaceRequestBadge" class="workspace-nav-badge" hidden></span>
+      </button>
+      <button type="button" class="workspace-tab workspace-tab-me" data-workspace-view="profile" title="我">
+        <span id="workspaceNavAvatar" class="workspace-nav-avatar" aria-hidden="true"></span><span>我</span>
+      </button>
+    </nav>
     <div class="sidebar">
       <div class="sidebar-header">
-        <div class="sidebar-header-title">
+        <div class="sidebar-header-title" id="workspaceTitle">
           <i class="fa-solid fa-comments"></i> 会话列表
         </div>
         <div class="connection-status connecting" id="connectionStatus" title="连接中">
@@ -64,8 +78,31 @@
           <span>连接中</span>
         </div>
       </div>
+      <div id="workspaceToolbar" class="workspace-toolbar" hidden>
+        <label class="workspace-search">
+          <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+          <input type="search" id="workspaceSearch" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off">
+        </label>
+        <button type="button" id="workspaceAddContact" class="workspace-add-contact" aria-label="添加联系人" title="添加联系人">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i>
+        </button>
+      </div>
       <div class="sessions" id="sessions"></div>
-      <div class="sidebar-footer">
+      <div id="workspaceContacts" class="workspace-contacts" hidden>
+        <section aria-labelledby="workspaceRequestsTitle">
+          <h2 id="workspaceRequestsTitle">收到的请求</h2>
+          <div id="workspaceRequests"></div>
+        </section>
+        <section aria-labelledby="workspaceContactsTitle">
+          <h2 id="workspaceContactsTitle">联系人</h2>
+          <div id="workspaceContactList"></div>
+        </section>
+      </div>
+      <div class="sidebar-footer" id="workspaceProfile">
+        <div id="workspaceProfileHero" class="workspace-profile-hero" hidden>
+          <div id="workspaceProfileAvatar" class="workspace-avatar" aria-hidden="true"></div>
+          <div><strong id="workspaceProfileName"></strong><span id="workspaceProfileType"></span></div>
+        </div>
         <div class="identity-label-row">
           <div id="identityLabel">我的ID（24H 有效期）</div>
           <div class="identity-credential-actions">
@@ -78,15 +115,11 @@
           <div id="permanentProfileActions" style="display:none">
             <input id="accountDisplayNameInput" type="text" maxlength="20" placeholder="设置永久账号昵称">
             <button id="saveAccountDisplayNameBtn" type="button" title="保存昵称"><i class="fa-solid fa-check"></i> 保存昵称</button>
-            <button id="toggleAccountDisplayModeBtn" type="button" title="切换显示昵称或 ID"><i class="fa-solid fa-id-card"></i> 显示 ID</button>
+            <button id="toggleAccountDisplayModeBtn" type="button" title="切换本机显示自己的昵称或 ID，不影响对方看到的昵称"><i class="fa-solid fa-address-card"></i> 显示昵称</button>
           </div>
           <input id="accountCredentialInput" type="file" accept="application/json" hidden>
         </div>
         <button id="switchIdentityModeBtn" class="switch-identity-btn" type="button"></button>
-        <input id="targetId" placeholder="输入对方ID">
-        <button id="sendRequestBtn">
-          <i class="fa-solid fa-paper-plane"></i> 发送请求
-        </button>
       </div>
     </div>
 
@@ -95,6 +128,11 @@
         <i class="fa-solid fa-message"></i> 请选择会话
       </div>
       <div class="message-pane">
+        <div id="workspaceEmptyChat" class="workspace-empty-chat" hidden>
+          <span aria-hidden="true"><i class="fa-regular fa-comments"></i></span>
+          <h2>选择一个会话</h2>
+          <p id="workspaceEmptyChatHelp">从左侧打开聊天。</p>
+        </div>
         <div id="messageViewport" class="message-viewport">
           <div class="messages" id="msgBox"></div>
         </div>
@@ -132,6 +170,19 @@
       </div>
     </div>
   </div>
+
+  <dialog id="workspaceContactDialog" class="workspace-contact-dialog" aria-labelledby="workspaceContactDialogTitle">
+    <div class="workspace-dialog-heading">
+      <h2 id="workspaceContactDialogTitle">添加联系人</h2>
+      <form method="dialog"><button type="submit" aria-label="关闭" title="关闭"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></form>
+    </div>
+    <p id="workspaceContactDialogHelp"></p>
+    <input id="targetId" placeholder="输入对方 ID" aria-label="对方 ID">
+    <button type="button" id="sendRequestBtn">
+      <i class="fa-solid fa-paper-plane"></i> 发送请求
+    </button>
+    <p id="workspaceRequestStatus" class="workspace-request-status" role="status" hidden></p>
+  </dialog>
 
   <!-- 备注对话框 -->
   <div id="remarkModalOverlay" class="remark-modal-overlay" style="display:none;">
@@ -193,13 +244,14 @@
   <script src="js/android-screen-source-module.js?v=202608240324"></script>
   <script src="js/webrtc-module.js?v=202608240324"></script>
   <script src="js/webrtc-ui-module.js?v=202612051457"></script>
-  <script src="js/uid-module.js?v=202608241307"></script>
-  <script src="js/message-module.js?v=202612042024"></script>
-  <script src="js/session-module.js?v=202612051457"></script>
+  <script src="js/uid-module.js?v=202612060053"></script>
+  <script src="js/message-module.js?v=202612060053"></script>
+  <script src="js/session-module.js?v=202612060101"></script>
   <script src="js/ws-module.js?v=202612042024"></script>
   <script src="js/file-upload-module.js?v=202612042024"></script>
   <script src="js/emoji-data.js?v=202609122034"></script>
   <script src="js/emoji-module.js?v=202609122034"></script>
-  <script src="js/script.js?v=202612051457"></script>
+  <script src="js/chat-workspace-module.js?v=202612060101"></script>
+  <script src="js/script.js?v=202612060126"></script>
 </body>
 </html>
