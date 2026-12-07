@@ -2,6 +2,7 @@
   function createSessionModule(options) {
     const {
       state,
+      canManageSession,
       onConfirmDelete,
       onRenderSessions,
       onPersistRemarks,
@@ -112,12 +113,17 @@
       if (menu) menu.removeAttribute('open');
     });
 
+    let contextMenu = null;
+
+    function closeMenuOnOutsideClick(event) {
+      if (!contextMenu.contains(event.target)) closeContextMenu();
+    }
+
     function showContextMenu(event, id) {
       event.preventDefault();
+      if (!canManageSession()) return;
+      closeContextMenu();
       state.contextMenuTargetId = id;
-
-      const oldMenu = document.querySelector('.context-menu');
-      if (oldMenu) oldMenu.remove();
 
       const menu = document.createElement('div');
       menu.className = 'context-menu workspace-context-menu';
@@ -155,14 +161,15 @@
       menu.style.top = Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)) + 'px';
       if (trigger) menu.firstElementChild.focus();
 
-      setTimeout(() => {
-        document.addEventListener('click', closeContextMenu, { once: true });
-      }, 0);
+      contextMenu = menu;
+      document.addEventListener('click', closeMenuOnOutsideClick, true);
     }
 
     function closeContextMenu() {
-      const menu = document.querySelector('.context-menu');
-      if (menu) menu.remove();
+      if (!contextMenu) return;
+      document.removeEventListener('click', closeMenuOnOutsideClick, true);
+      contextMenu.remove();
+      contextMenu = null;
     }
 
     function openRemarkModal(id) {
@@ -180,6 +187,14 @@
     }
 
     function confirmRemark() {
+      if (!canManageSession()) {
+        alert('账号连接后可以保存备注');
+        return;
+      }
+      if (!state.sessions.includes(state.contextMenuTargetId)) {
+        closeRemarkModal();
+        return;
+      }
       const remarkText = document.getElementById('remarkInput').value.trim();
 
       if (!remarkText) {

@@ -4,6 +4,7 @@
     contacts: { title: '联系人', icon: 'fa-address-book', search: '搜索联系人' },
     profile: { title: '我', icon: 'fa-user' }
   };
+  const guestActivityKey = 'chatGuestActivity';
   const accountIdPattern = /^p_[a-f0-9]{24}$/;
   const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
   const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric' });
@@ -36,7 +37,7 @@
     return count > 99 ? '99+' : String(count);
   }
 
-  function createChatWorkspace({ state, getDisplayName, getOwnIdentity, onSelect, onOptions, onCloseOptions, onSendRequest, onAcceptRequest }) {
+  function createChatWorkspace({ state, getDisplayName, getOwnIdentity, onSelect, canManageSession, onOptions, onCloseOptions, onSendRequest, onAcceptRequest }) {
     const byId = id => document.getElementById(id);
     const app = document.querySelector('.app');
     const nav = byId('workspaceNav');
@@ -50,7 +51,6 @@
     const contactList = byId('workspaceContactList');
     const requests = byId('workspaceRequests');
     const profile = byId('workspaceProfile');
-    const emptyChat = byId('workspaceEmptyChat');
     const addContact = byId('workspaceAddContact');
     const contactDialog = byId('workspaceContactDialog');
     const targetInput = byId('targetId');
@@ -144,6 +144,8 @@
       if (meta.childElementCount) main.append(meta);
 
       const more = createButton('workspace-row-more', '会话操作', 'fa-ellipsis');
+      more.disabled = !canManageSession();
+      if (more.disabled) more.title = '账号连接后可管理会话';
       more.addEventListener('click', event => onOptions(event, id));
       row.addEventListener('contextmenu', event => onOptions(event, id));
       row.append(more);
@@ -183,7 +185,6 @@
       const query = search.value.trim().toLocaleLowerCase();
       const matching = ids.filter(id => id.includes(query) || getDisplayName(id).toLocaleLowerCase().includes(query));
       updateBadges(ids);
-      emptyChat.hidden = Boolean(state.current);
       if (view === 'sessions') {
         matching.sort((a, b) => (activity.get(b) || 0) - (activity.get(a) || 0));
         const empty = isPermanent() ? '暂无会话。点击右上角 + 添加联系人。' : '暂无会话。点击右上角 + 通过游客 ID 发起聊天。';
@@ -220,12 +221,11 @@
     }
 
     function setChatOpen(open) {
-      if (enabled) app.classList.toggle('is-chat-open', open);
+      app.classList.toggle('is-chat-open', open);
     }
 
     function enable() {
       enabled = true;
-      app.classList.add('chat-workspace');
       const permanent = isPermanent();
       contactsTab.hidden = !permanent;
       byId('workspaceProfileType').textContent = permanent ? '永久账号' : '游客模式';
@@ -235,10 +235,10 @@
       byId('workspaceContactDialogTitle').textContent = action;
       byId('workspaceContactDialogHelp').textContent = permanent ? '输入对方的永久账号 ID，发送聊天请求。' : '输入对方的游客 ID，发送聊天请求。';
       byId('workspaceEmptyChatHelp').textContent = permanent ? '从左侧打开聊天，或添加联系人开始对话。' : '从左侧打开聊天，或通过游客 ID 开始对话。';
-      nav.hidden = false;
       byId('workspaceProfileHero').hidden = false;
       updateOwnProfile();
       showView('sessions');
+      app.inert = false;
     }
 
     function showRequestStatus(message, error = false) {
@@ -299,14 +299,54 @@
       activity.clear();
       for (const item of conversations) {
         if (!item) continue;
-        recordActivity(item.peerId, item.lastMessageTime ?? item.createdAt);
+        setActivity(item.peerId, item.lastMessageTime ?? item.createdAt);
       }
     }
 
-    function recordActivity(peer, time) {
-      if (Number.isFinite(time) && time > (activity.get(peer) || 0) && time <= 8.64e15) {
-        activity.set(peer, time);
+    function setActivity(peer, time) {
+      if (!Number.isFinite(time) || time <= (activity.get(peer) || 0) || time > 8.64e15) return false;
+      activity.set(peer, time);
+      return true;
+    }
+
+    function saveGuestActivity() {
+      if (!isPermanent() && state.myId && state.uidStatus !== 'expired') {
+        localStorage.setItem(guestActivityKey, JSON.stringify({ uid: state.myId, entries: Array.from(activity) }));
       }
+    }
+
+    function clearGuestActivity() {
+      if (isPermanent()) return;
+      activity.clear();
+      localStorage.removeItem(guestActivityKey);
+    }
+
+    function restoreGuestActivity() {
+      if (isPermanent()) return;
+      let saved;
+      try {
+        saved = JSON.parse(localStorage.getItem(guestActivityKey));
+      } catch {
+        clearGuestActivity();
+        return;
+      }
+      if (saved?.uid !== state.myId || !Array.isArray(saved.entries)) {
+        clearGuestActivity();
+        return;
+      }
+      const sessionsById = new Set(state.sessions);
+      for (const entry of saved.entries) {
+        if (Array.isArray(entry) && sessionsById.has(entry[0])) setActivity(entry[0], entry[1]);
+      }
+      if (activity.size !== saved.entries.length) saveGuestActivity();
+    }
+
+    function recordActivity(peer, time) {
+      if (setActivity(peer, time)) saveGuestActivity();
+    }
+
+    function removeActivity(peer) {
+      if (activity.delete(peer)) saveGuestActivity();
     }
 
     tabs.forEach(tab => tab.addEventListener('click', () => showView(tab.dataset.workspaceView)));
@@ -326,7 +366,8 @@
 
     return {
       enable, showView, setChatOpen, render, updateOwnProfile, submitRequest, showRequestError,
-      addRequest, finishRequest, resetAcceptingRequests, syncActivity, recordActivity
+      addRequest, finishRequest, resetAcceptingRequests, syncActivity, recordActivity, removeActivity,
+      restoreGuestActivity, clearGuestActivity
     };
   }
 

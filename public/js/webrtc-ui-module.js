@@ -229,15 +229,22 @@
 
     function positionDraggedWindow(overlay, clientX, clientY) {
       if (!dragState || dragState.overlay !== overlay) return;
-      var position = clampWindowPosition(
-        overlay,
-        clientX - dragState.offsetX,
-        clientY - dragState.offsetY
-      );
+      setDraggedWindowPosition(overlay, clientX - dragState.offsetX, clientY - dragState.offsetY);
+    }
+
+    function setDraggedWindowPosition(overlay, left, top) {
+      var position = clampWindowPosition(overlay, left, top);
       overlay.style.left = Math.round(position.left) + 'px';
       overlay.style.top = Math.round(position.top) + 'px';
       overlay.style.right = 'auto';
       overlay.style.bottom = 'auto';
+    }
+
+    function keepMinimizedWindowInView() {
+      var overlay = getOverlay();
+      if (currentWindowMode !== 'minimized' || !overlay || !overlay.style.left) return;
+      var rect = overlay.getBoundingClientRect();
+      setDraggedWindowPosition(overlay, rect.left, rect.top);
     }
 
     function endWindowDrag(event) {
@@ -255,6 +262,10 @@
       var overlay = getOverlay();
       if (!overlay || typeof overlay.addEventListener !== 'function') return;
       dragListenersBound = true;
+      if (typeof global.ResizeObserver === 'function') {
+        new global.ResizeObserver(keepMinimizedWindowInView).observe(overlay);
+      }
+      global.addEventListener('resize', keepMinimizedWindowInView);
       overlay.addEventListener('pointerdown', function (event) {
         if (currentWindowMode !== 'minimized' || event.button === 2) return;
         var target = event.target;

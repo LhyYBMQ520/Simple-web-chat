@@ -14,8 +14,8 @@
       document.fonts.load("16px 'Noto Color Emoji'");
     }
   </script>
-  <link rel="stylesheet" href="css/style.css?v=202612060126">
-  <link rel="stylesheet" href="css/chat-workspace.css?v=202612060101">
+  <link rel="stylesheet" href="css/style.css?v=202612080141">
+  <link rel="stylesheet" href="css/chat-workspace.css?v=202612080141">
   <title>L Chat</title>
 </head>
 
@@ -54,8 +54,8 @@
       <input id="permanentCredentialInput" type="file" accept="application/json" hidden>
     </div>
   </div>
-  <div class="app">
-    <nav id="workspaceNav" class="workspace-nav" aria-label="聊天导航" hidden>
+  <div class="app chat-workspace" inert>
+    <nav id="workspaceNav" class="workspace-nav" aria-label="聊天导航">
       <button type="button" class="workspace-tab" data-workspace-view="sessions" aria-current="page" title="会话">
         <i class="fa-solid fa-comment-dots" aria-hidden="true"></i><span>会话</span>
         <span id="workspaceUnread" class="workspace-nav-badge" hidden></span>
@@ -65,7 +65,7 @@
         <span id="workspaceRequestBadge" class="workspace-nav-badge" hidden></span>
       </button>
       <button type="button" class="workspace-tab workspace-tab-me" data-workspace-view="profile" title="我">
-        <span id="workspaceNavAvatar" class="workspace-nav-avatar" aria-hidden="true"></span><span>我</span>
+        <span id="workspaceNavAvatar" class="workspace-nav-avatar" aria-hidden="true"><i class="fa-solid fa-user"></i></span><span>我</span>
       </button>
     </nav>
     <div class="sidebar">
@@ -78,7 +78,7 @@
           <span>连接中</span>
         </div>
       </div>
-      <div id="workspaceToolbar" class="workspace-toolbar" hidden>
+      <div id="workspaceToolbar" class="workspace-toolbar">
         <label class="workspace-search">
           <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
           <input type="search" id="workspaceSearch" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off">
@@ -98,7 +98,7 @@
           <div id="workspaceContactList"></div>
         </section>
       </div>
-      <div class="sidebar-footer" id="workspaceProfile">
+      <div class="workspace-profile" id="workspaceProfile" hidden>
         <div id="workspaceProfileHero" class="workspace-profile-hero" hidden>
           <div id="workspaceProfileAvatar" class="workspace-avatar" aria-hidden="true"></div>
           <div><strong id="workspaceProfileName"></strong><span id="workspaceProfileType"></span></div>
@@ -128,7 +128,7 @@
         <i class="fa-solid fa-message"></i> 请选择会话
       </div>
       <div class="message-pane">
-        <div id="workspaceEmptyChat" class="workspace-empty-chat" hidden>
+        <div id="workspaceEmptyChat" class="workspace-empty-chat">
           <span aria-hidden="true"><i class="fa-regular fa-comments"></i></span>
           <h2>选择一个会话</h2>
           <p id="workspaceEmptyChatHelp">从左侧打开聊天。</p>
@@ -243,15 +243,15 @@
   <script src="js/account-module.js?v=202609140005"></script>
   <script src="js/android-screen-source-module.js?v=202608240324"></script>
   <script src="js/webrtc-module.js?v=202608240324"></script>
-  <script src="js/webrtc-ui-module.js?v=202612051457"></script>
+  <script src="js/webrtc-ui-module.js?v=202612080108"></script>
   <script src="js/uid-module.js?v=202612060053"></script>
   <script src="js/message-module.js?v=202612060053"></script>
-  <script src="js/session-module.js?v=202612060101"></script>
+  <script src="js/session-module.js?v=202612080108"></script>
   <script src="js/ws-module.js?v=202612042024"></script>
   <script src="js/file-upload-module.js?v=202612042024"></script>
   <script src="js/emoji-data.js?v=202609122034"></script>
   <script src="js/emoji-module.js?v=202609122034"></script>
-  <script src="js/chat-workspace-module.js?v=202612060101"></script>
-  <script src="js/script.js?v=202612060126"></script>
+  <script src="js/chat-workspace-module.js?v=202612080121"></script>
+  <script src="js/script.js?v=202612080121"></script>
 </body>
 </html>

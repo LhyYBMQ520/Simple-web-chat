@@ -26,6 +26,11 @@
   let emojiModule;
   let webrtcModule;
   let webrtcUIModule;
+  let permanentSessionBound = false;
+
+  function canManageSession() {
+    return state.identityType !== 'permanent' || (permanentSessionBound && wsModule.isOpen());
+  }
 
   function getConnectionUIModel() {
     if (state.connectionState === 'connected') {
@@ -110,6 +115,7 @@
     if (state.current === peer) return;
     if (state.current && input.value && editingMessageId === null) textByPeer.set(state.current, input.value);
     state.current = peer;
+    workspace.setChatOpen(Boolean(peer));
     input.value = textByPeer.get(peer) || '';
     textByPeer.delete(peer);
     editingMessageId = null;
@@ -279,8 +285,6 @@
 
     state.unreadCount[id] = 0;
     render();
-
-    syncResponsiveLayout();
   }
 
   function backToSessions() {
@@ -289,36 +293,13 @@
 
     document.getElementById('title').innerText = '请选择会话';
     messageModule.clearMessages();
-
-    syncResponsiveLayout();
     render();
-  }
-
-  function syncResponsiveLayout() {
-    const sidebar = document.querySelector('.sidebar');
-    const chat = document.querySelector('.chat');
-    const inputBar = document.querySelector('.input-bar');
-    if (!sidebar || !chat || !inputBar) return;
-
-    const isMobile = window.innerWidth <= 768;
-    const hasCurrentSession = Boolean(state.current);
-
-    inputBar.style.display = hasCurrentSession ? 'flex' : 'none';
-    workspace.setChatOpen(hasCurrentSession);
-
-    if (!isMobile) {
-      sidebar.classList.remove('hidden');
-      chat.classList.remove('hidden');
-      return;
-    }
-
-    sidebar.classList.toggle('hidden', hasCurrentSession);
-    chat.classList.toggle('hidden', !hasCurrentSession);
   }
 
   function deleteSession(id) {
     state.sessions = state.sessions.filter(item => item !== id);
     appStateModule.persistSessions(state);
+    workspace.removeActivity(id);
     if (state.identityType === 'permanent' && id.startsWith('p_')) {
       wsModule.deleteConversation(id);
     }
@@ -331,13 +312,14 @@
   }
 
   function confirmDelete(id) {
-    if (confirm('确定要删除此会话吗？')) {
+    if (canManageSession() && confirm('确定要删除此会话吗？') && canManageSession()) {
       deleteSession(id);
     }
   }
 
   function handleBindResult(d) {
     if (!d.success) {
+      workspace.clearGuestActivity();
       state.uidStatus = 'expired';
       uidModule.updateUIDDisplay(state);
       alert('❌ 您的 UID 已过期！\n\n' + d.message);
@@ -369,6 +351,7 @@
       });
       appStateModule.persistSessions(state);
       appStateModule.persistRemarks(state);
+      permanentSessionBound = true;
       render();
     }
 
@@ -454,6 +437,7 @@
     console.error('[后端错误]', d.message);
     if (workspace.showRequestError(d.message)) return;
     if (d.message.startsWith('您的 UID 已过期')) {
+      workspace.clearGuestActivity();
       state.uidStatus = 'expired';
       uidModule.updateUIDDisplay(state);
     }
@@ -516,6 +500,7 @@
       state.sessions = state.sessions.filter(item => item !== peer);
       appStateModule.persistSessions(state);
     }
+    workspace.removeActivity(peer);
     delete state.unreadCount[peer];
     if (state.current === peer) backToSessions();
     else render();
@@ -534,7 +519,15 @@
   function handleConnectionStateChange(nextState) {
     state.connectionState = nextState;
     updateConnectionStatusUI();
-    if (nextState !== 'connected') workspace.resetAcceptingRequests();
+    if (nextState !== 'connected') {
+      const wasBound = permanentSessionBound;
+      permanentSessionBound = false;
+      workspace.resetAcceptingRequests();
+      if (wasBound) {
+        sessionModule.closeContextMenu();
+        workspace.render();
+      }
+    }
 
     // Notify WebRTC module - WebSocket reconnected, but media stream stays
     if (webrtcModule && nextState === 'connected' && webrtcModule.isCallActive()) {
@@ -694,6 +687,7 @@
 
   sessionModule = sessionModuleFactory.createSessionModule({
     state,
+    canManageSession,
     onConfirmDelete: confirmDelete,
     onRenderSessions: render,
     onPersistRemarks: function (peerId, remark) {
@@ -712,6 +706,7 @@
     getDisplayName: sessionModule.getDisplayName,
     getOwnIdentity: () => uidModule.getOwnIdentity(state),
     onSelect: select,
+    canManageSession,
     onOptions: sessionModule.showContextMenu,
     onCloseOptions: sessionModule.closeContextMenu,
     onSendRequest: id => wsModule.sendRequest(id),
@@ -999,7 +994,11 @@
       state.identityType = 'guest';
     }
     uidModule.initID(state, () => uidModule.updateUIDDisplay(state));
-    uidModule.startUIDStatusUpdater(state, () => uidModule.updateUIDDisplay(state));
+    workspace.restoreGuestActivity();
+    uidModule.startUIDStatusUpdater(state, () => {
+      if (state.uidStatus === 'expired') workspace.clearGuestActivity();
+      uidModule.updateUIDDisplay(state);
+    });
     workspace.enable();
     const identityLabel = document.getElementById('identityLabel');
     if (identityLabel) identityLabel.textContent = state.identityType === 'permanent' ? '我的永久账号 ID' : '我的游客 ID（24H 有效期）';
@@ -1260,14 +1259,6 @@
           document.getElementById('lightboxImg').src = '';
         }
       }
-    });
-
-    syncResponsiveLayout();
-
-    let layoutSyncFrame = 0;
-    window.addEventListener('resize', () => {
-      cancelAnimationFrame(layoutSyncFrame);
-      layoutSyncFrame = requestAnimationFrame(syncResponsiveLayout);
     });
   };
 })(window);
