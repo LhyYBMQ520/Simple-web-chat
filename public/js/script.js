@@ -383,19 +383,16 @@
   }
 
   function updatePermanentProfileUI() {
-    const box = document.getElementById('permanentProfileActions');
-    const input = document.getElementById('accountDisplayNameInput');
+    const edit = document.getElementById('editAccountDisplayNameBtn');
     const toggle = document.getElementById('toggleAccountDisplayModeBtn');
     const credentialActions = document.querySelector('.identity-label-row');
-    if (!box || !input || !toggle) return;
     const permanent = state.identityType === 'permanent';
-    box.style.display = permanent ? 'flex' : 'none';
+    edit.hidden = !permanent;
+    toggle.hidden = !permanent;
     if (credentialActions) credentialActions.classList.toggle('permanent', permanent);
     workspace.updateOwnProfile();
     refreshQuoteSenderLabels();
-    input.value = state.accountDisplayName || '';
-    toggle.disabled = !state.accountDisplayName;
-    toggle.innerHTML = uidModule.getOwnIdentity(state).nickname
+    toggle.innerHTML = state.accountDisplayMode === 'nickname'
       ? '<i class="fa-solid fa-id-card"></i> 显示 ID'
       : '<i class="fa-solid fa-address-card"></i> 显示昵称';
   }
@@ -597,9 +594,10 @@
     return peerId ? sessionModule.getDisplayName(peerId) : '--';
   }
 
-  function refreshCallPeerLabel(peerId) {
-    if (webrtcModule?.getCallState().callPeerId === peerId && peerId) {
-      webrtcUIModule.updatePeerLabel(sessionModule.getDisplayName(peerId));
+  function refreshCallPeerLabel(changedPeerId) {
+    const peerId = webrtcModule?.getCallState().callPeerId;
+    if (peerId && (!changedPeerId || changedPeerId === peerId)) {
+      webrtcUIModule?.updatePeerLabel(sessionModule.getDisplayName(peerId));
     }
   }
 
@@ -1036,18 +1034,45 @@
       try { await accountModule.importCredential(file); } catch (err) { alert('导入凭据失败，请选择有效的账号文件'); }
       event.target.value = '';
     };
-    document.getElementById('saveAccountDisplayNameBtn').onclick = async () => {
+    const nicknameDialog = document.getElementById('accountDisplayNameDialog');
+    const nicknameInput = document.getElementById('accountDisplayNameInput');
+    const nicknameError = document.getElementById('accountDisplayNameError');
+    const saveNickname = document.getElementById('saveAccountDisplayNameBtn');
+    const cancelNickname = document.getElementById('cancelAccountDisplayNameBtn');
+    document.getElementById('editAccountDisplayNameBtn').onclick = () => {
+      nicknameInput.value = state.accountDisplayName || '';
+      nicknameError.hidden = true;
+      nicknameError.textContent = '';
+      nicknameDialog.showModal();
+    };
+    cancelNickname.onclick = () => nicknameDialog.close();
+    nicknameDialog.addEventListener('cancel', event => {
+      if (saveNickname.disabled) event.preventDefault();
+    });
+    document.getElementById('accountDisplayNameForm').onsubmit = async event => {
+      event.preventDefault();
+      if (saveNickname.disabled) return;
+      saveNickname.disabled = cancelNickname.disabled = nicknameInput.readOnly = true;
+      nicknameError.hidden = true;
       try {
-        await accountModule.saveProfile(state, document.getElementById('accountDisplayNameInput').value);
+        await accountModule.saveProfile(state, nicknameInput.value);
         updatePermanentProfileUI();
         render();
-      } catch (err) { alert(err.message || '昵称保存失败'); }
+        nicknameDialog.close();
+      } catch (err) {
+        nicknameError.hidden = false;
+        nicknameError.textContent = err.message || '昵称保存失败';
+      } finally {
+        saveNickname.disabled = cancelNickname.disabled = nicknameInput.readOnly = false;
+        if (nicknameDialog.open) nicknameInput.focus();
+      }
     };
     document.getElementById('toggleAccountDisplayModeBtn').onclick = () => {
-      if (!state.accountDisplayName) return;
       state.accountDisplayMode = state.accountDisplayMode === 'nickname' ? 'id' : 'nickname';
       localStorage.setItem('chatAccountDisplayMode', state.accountDisplayMode);
       updatePermanentProfileUI();
+      refreshCallPeerLabel();
+      render();
     };
 
     // Wire call overlay control buttons

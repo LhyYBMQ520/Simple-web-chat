@@ -37,10 +37,91 @@
     return count > 99 ? '99+' : String(count);
   }
 
+  function bindSidebarResize(app, nav, sidebar, handle) {
+    const step = 16;
+    let drag = null;
+
+    function getLimits() {
+      const style = getComputedStyle(app);
+      const min = parseInt(style.getPropertyValue('--workspace-sidebar-min'), 10);
+      const max = parseInt(style.getPropertyValue('--workspace-sidebar-max'), 10);
+      const chatMin = parseInt(style.getPropertyValue('--workspace-chat-min'), 10);
+      return {
+        min,
+        max: Math.max(min, Math.min(max, app.clientWidth - nav.offsetWidth - chatMin))
+      };
+    }
+
+    function updateHandle() {
+      if (!handle.offsetWidth) return;
+      const { min, max } = getLimits();
+      handle.setAttribute('aria-valuemin', min);
+      handle.setAttribute('aria-valuemax', max);
+      handle.setAttribute('aria-valuenow', Math.round(sidebar.getBoundingClientRect().width));
+    }
+
+    function setWidth(width, { min, max } = getLimits()) {
+      const next = Math.round(Math.min(max, Math.max(min, width)));
+      app.style.setProperty('--workspace-sidebar-width', next + 'px');
+      handle.setAttribute('aria-valuenow', next);
+    }
+
+    function endDrag() {
+      if (!drag) return;
+      const { pointerId } = drag;
+      drag = null;
+      app.classList.remove('is-resizing-sidebar');
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+    }
+
+    handle.addEventListener('pointerdown', event => {
+      if (drag || event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      handle.focus({ preventScroll: true });
+      handle.setPointerCapture(event.pointerId);
+      drag = { pointerId: event.pointerId, x: event.clientX, width: sidebar.getBoundingClientRect().width };
+      app.classList.add('is-resizing-sidebar');
+    });
+    global.addEventListener('pointermove', event => {
+      if (drag?.pointerId !== event.pointerId) return;
+      if (!(event.buttons & 1)) {
+        endDrag();
+        return;
+      }
+      setWidth(drag.width + event.clientX - drag.x);
+    });
+    function finishPointer(event) {
+      if (drag?.pointerId === event.pointerId) endDrag();
+    }
+    global.addEventListener('pointerup', finishPointer);
+    global.addEventListener('pointercancel', finishPointer);
+    global.addEventListener('blur', endDrag);
+    handle.addEventListener('lostpointercapture', finishPointer);
+    handle.addEventListener('keydown', event => {
+      const limits = getLimits();
+      let width = sidebar.getBoundingClientRect().width;
+      switch (event.key) {
+        case 'ArrowLeft': width -= step; break;
+        case 'ArrowRight': width += step; break;
+        case 'Home': width = limits.min; break;
+        case 'End': width = limits.max; break;
+        default: return;
+      }
+      event.preventDefault();
+      setWidth(width, limits);
+    });
+    global.addEventListener('resize', () => {
+      endDrag();
+      updateHandle();
+    });
+    updateHandle();
+  }
+
   function createChatWorkspace({ state, getDisplayName, getOwnIdentity, onSelect, canManageSession, onOptions, onCloseOptions, onSendRequest, onAcceptRequest }) {
     const byId = id => document.getElementById(id);
     const app = document.querySelector('.app');
     const nav = byId('workspaceNav');
+    bindSidebarResize(app, nav, byId('workspaceSidebar'), byId('workspaceSidebarResize'));
     const tabs = Array.from(nav.querySelectorAll('[data-workspace-view]'));
     const contactsTab = nav.querySelector('[data-workspace-view="contacts"]');
     const title = byId('workspaceTitle');
@@ -68,12 +149,17 @@
       return Array.from(name.trim())[0]?.toLocaleUpperCase() || '';
     }
 
-    function createAvatar(id, online) {
-      const name = state.accountProfiles[id]?.displayName || '';
-      const avatar = createElement('span', 'workspace-avatar', avatarLabel(name));
+    function setAvatar(avatar, nickname) {
+      avatar.textContent = avatarLabel(nickname);
+      if (!nickname) avatar.append(createIcon('fa-user'));
+    }
+
+    function createAvatar(id, online, preferNickname) {
+      const nickname = preferNickname ? state.accountProfiles[id]?.displayName || '' : '';
+      const avatar = createElement('span', 'workspace-avatar');
+      setAvatar(avatar, nickname);
       const tones = ['blue', 'violet', 'teal', 'amber'];
       avatar.dataset.tone = tones[id.charCodeAt(id.length - 1) % tones.length];
-      if (!name) avatar.append(createIcon('fa-user'));
       avatar.classList.toggle('is-online', online);
       avatar.setAttribute('aria-hidden', 'true');
       return avatar;
@@ -82,15 +168,15 @@
     function updateOwnProfile() {
       if (!enabled) return;
       const { label, nickname } = getOwnIdentity();
-      for (const id of ['workspaceNavAvatar', 'workspaceProfileAvatar']) {
-        const avatar = byId(id);
-        avatar.textContent = avatarLabel(nickname);
-        if (!nickname) avatar.append(createIcon('fa-user'));
-      }
+      const profileNickname = isPermanent() ? state.accountDisplayName : '';
+      const profileLabel = profileNickname || state.myId;
+      const navAvatar = byId('workspaceNavAvatar');
+      setAvatar(navAvatar, nickname);
+      setAvatar(byId('workspaceProfileAvatar'), profileNickname);
       const title = byId('workspaceProfileName');
-      title.textContent = label || '我的账号';
-      title.title = label || '';
-      byId('workspaceNavAvatar').closest('button').title = label ? `我 · ${label}` : '我';
+      title.textContent = profileLabel || '我的账号';
+      title.title = profileLabel || '';
+      navAvatar.closest('button').title = label ? `我 · ${label}` : '我';
     }
 
     function updateBadges(ids) {
@@ -104,8 +190,7 @@
       contactsTab.setAttribute('aria-label', requestIds.size ? '联系人，' + requestIds.size + ' 个待处理请求' : '联系人');
     }
 
-    function createIdentity(id, detail) {
-      const name = getDisplayName(id);
+    function createIdentity(name, detail) {
       const text = createElement('span', 'workspace-row-text');
       const heading = createElement('span', 'workspace-row-name', name);
       heading.title = name;
@@ -121,7 +206,11 @@
       const main = createButton('workspace-row-main');
       main.dataset.peerId = id;
       if (current) main.setAttribute('aria-current', 'true');
-      main.append(createAvatar(id, online), createIdentity(id, isSession ? (online ? '在线' : '离线') : id));
+      const preferNickname = !isSession || state.accountDisplayMode === 'nickname';
+      main.append(
+        createAvatar(id, online, preferNickname),
+        createIdentity(getDisplayName(id, preferNickname), isSession ? (online ? '在线' : '离线') : id)
+      );
       main.addEventListener('click', () => onSelect(id));
       row.append(main);
       if (!isSession) return row;
@@ -155,7 +244,11 @@
     function createRequestRow(id) {
       const row = createElement('div', 'workspace-row');
       const identity = createElement('div', 'workspace-request-identity');
-      identity.append(createAvatar(id, state.onlineUsers.includes(id)), createIdentity(id, '聊天请求'));
+      const name = getDisplayName(id);
+      identity.append(
+        createAvatar(id, state.onlineUsers.includes(id), state.accountDisplayMode === 'nickname'),
+        createIdentity(name, '聊天请求')
+      );
       const accept = createButton('workspace-request-accept', accepting.has(id) ? '处理中' : '同意');
       accept.disabled = accepting.has(id);
       accept.addEventListener('click', () => {
@@ -164,7 +257,7 @@
           render();
         }
       });
-      const dismiss = createButton('workspace-request-dismiss', '忽略来自 ' + getDisplayName(id) + ' 的请求', 'fa-xmark');
+      const dismiss = createButton('workspace-request-dismiss', '忽略来自 ' + name + ' 的请求', 'fa-xmark');
       dismiss.addEventListener('click', () => removeRequest(id));
       row.append(identity, accept, dismiss);
       return row;
@@ -183,14 +276,14 @@
       if (!enabled) return;
       const ids = state.sessions.filter(id => typeof id === 'string' && id && (isPermanent() ? accountIdPattern.test(id) : !id.startsWith('p_')));
       const query = search.value.trim().toLocaleLowerCase();
-      const matching = ids.filter(id => id.includes(query) || getDisplayName(id).toLocaleLowerCase().includes(query));
+      const matching = ids.filter(id => id.includes(query) || getDisplayName(id, true).toLocaleLowerCase().includes(query));
       updateBadges(ids);
       if (view === 'sessions') {
         matching.sort((a, b) => (activity.get(b) || 0) - (activity.get(a) || 0));
         const empty = isPermanent() ? '暂无会话。点击右上角 + 添加联系人。' : '暂无会话。点击右上角 + 通过游客 ID 发起聊天。';
         renderList(sessions, matching, id => createPeerRow(id, true), query ? '没有匹配的会话' : empty);
       } else if (view === 'contacts') {
-        matching.sort((a, b) => getDisplayName(a).localeCompare(getDisplayName(b), 'zh'));
+        matching.sort((a, b) => getDisplayName(a, true).localeCompare(getDisplayName(b, true), 'zh'));
         renderList(contactList, matching, id => createPeerRow(id, false), query ? '没有匹配的联系人' : '还没有联系人');
         renderList(requests, Array.from(requestIds), createRequestRow, '暂无待处理请求');
       }

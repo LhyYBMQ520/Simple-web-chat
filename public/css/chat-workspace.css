@@ -17,10 +17,14 @@
   --workspace-muted: #64748b;
   --workspace-blue: #1d4ed8;
   --workspace-selected: #eaf2ff;
+  --workspace-sidebar-min: 240px;
+  --workspace-sidebar-max: 480px;
+  --workspace-chat-min: 360px;
+  --workspace-nav-width: 56px;
 }
 
 .workspace-nav {
-  flex: 0 0 56px;
+  flex: 0 0 var(--workspace-nav-width);
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -108,13 +112,43 @@
 }
 
 .chat-workspace .sidebar {
-  flex: 0 0 300px;
+  flex: 0 0 var(--workspace-sidebar-width, 300px);
+  min-width: 0;
+  max-width: min(var(--workspace-sidebar-max), calc(100% - var(--workspace-nav-width) - var(--workspace-chat-min)));
   min-height: 0;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--workspace-border);
   color: #1e293b;
   background: #fff;
+}
+
+.workspace-sidebar-resize {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 8px;
+  margin-inline: -4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.workspace-sidebar-resize::after {
+  position: absolute;
+  inset: 0 3px;
+  background: #60a5fa;
+  content: "";
+  opacity: 0;
+}
+
+.workspace-sidebar-resize:is(:hover, :focus-visible)::after,
+.chat-workspace.is-resizing-sidebar .workspace-sidebar-resize::after {
+  opacity: 1;
+}
+
+.chat-workspace.is-resizing-sidebar,
+.chat-workspace.is-resizing-sidebar * {
+  cursor: col-resize !important;
+  user-select: none;
 }
 
 .chat-workspace .sidebar-header {
@@ -364,28 +398,39 @@
 .workspace-profile {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
   overflow-y: auto;
   padding: 12px 16px 20px;
 }
 
 .workspace-profile-hero {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 18px;
   padding: 14px 12px;
   border: 1px solid #dbeafe;
   border-radius: 12px;
   background: #eff6ff;
 }
 
-.workspace-profile-hero > div:last-child {
-  display: grid;
+.workspace-profile-identity {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   gap: 4px;
 }
 
+.workspace-profile-name-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .workspace-profile-hero strong {
+  min-width: 0;
   overflow: hidden;
   color: #1e293b;
   text-overflow: ellipsis;
@@ -397,11 +442,34 @@
   font-size: 12px;
 }
 
+.workspace-profile-edit {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: #1d4ed8;
+  font-size: 13px;
+}
+
+.workspace-profile-edit[hidden],
+.workspace-profile-action[hidden] {
+  display: none;
+}
+
+.workspace-profile-actions {
+  flex: 0 0 auto;
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
 #myId {
   background: #f1f5f9;
   padding: 8px;
   border-radius: 6px;
-  margin: 6px 0;
   min-width: 0;
   font-size: 11px;
   display: flex;
@@ -414,12 +482,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 4px;
 }
 
 .identity-label-row.permanent {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas: "label actions" "hint hint";
 }
 
@@ -524,15 +591,9 @@
   font-size: 10px !important;
 }
 
-.account-actions {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
-.account-actions button,
-.switch-identity-btn {
+.workspace-profile-action {
   min-height: 36px;
+  margin: 0;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   background: #fff;
@@ -541,37 +602,12 @@
   cursor: pointer;
 }
 
-#permanentProfileActions {
-  display: flex;
-  flex: 1 1 100%;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-#accountDisplayNameInput {
-  flex: 1 1 100%;
-  min-width: 0;
-  height: 36px;
-  padding: 0 8px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  font-size: 12px;
-}
-
-#permanentProfileActions button {
-  flex: 1 1 auto;
-}
-
-#permanentProfileActions button:disabled {
+.workspace-profile-action:disabled {
   border-color: #e2e8f0;
   background: #f1f5f9;
   color: #94a3b8;
   cursor: not-allowed;
   opacity: 0.75;
-}
-
-.switch-identity-btn {
-  margin-bottom: 8px;
 }
 
 .copy-btn {
@@ -630,7 +666,7 @@
   font-size: 13px;
 }
 
-.workspace-contact-dialog {
+:is(.workspace-contact-dialog, .workspace-profile-dialog) {
   width: min(400px, calc(100% - 32px));
   margin: auto;
   padding: 20px;
@@ -641,7 +677,7 @@
   box-shadow: 0 16px 48px rgba(15, 23, 42, 0.14);
 }
 
-.workspace-contact-dialog::backdrop {
+:is(.workspace-contact-dialog, .workspace-profile-dialog)::backdrop {
   background: rgba(15, 23, 42, 0.35);
 }
 
@@ -682,11 +718,53 @@
   color: #b91c1c;
 }
 
+.workspace-profile-dialog h2 {
+  margin-bottom: 10px;
+  font-size: 17px;
+}
+
+.workspace-profile-dialog input {
+  height: 40px;
+  margin: 0;
+  border-color: #cbd5e1;
+  font-size: 16px;
+}
+
+.workspace-profile-error {
+  margin-top: 8px;
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.workspace-profile-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.workspace-profile-dialog-actions button {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+}
+
+.workspace-profile-dialog-actions button[type="button"] {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.workspace-profile-dialog-actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
 .workspace-tab:focus-visible,
 .workspace-toolbar button:focus-visible,
 .workspace-row button:focus-visible,
 .workspace-context-menu .context-menu-item:focus-visible,
-.workspace-contact-dialog :is(button, input):focus-visible {
+.workspace-profile button:focus-visible,
+:is(.workspace-contact-dialog, .workspace-profile-dialog) :is(button, input):focus-visible {
   outline: 2px solid #2563eb;
   outline-offset: -2px;
 }
@@ -726,11 +804,15 @@
     background: #1e5dcc;
   }
 
-  .switch-identity-btn:hover,
-  .account-actions button:enabled:hover {
+  .workspace-profile-edit:hover,
+  .workspace-profile-action:enabled:hover {
     border-color: #60a5fa;
     background: #eff6ff;
     color: #2563eb;
+  }
+
+  .workspace-profile-dialog-actions button[type="button"]:enabled:hover {
+    background: #e2e8f0;
   }
 }
 
@@ -743,8 +825,13 @@
 
   .chat-workspace .sidebar {
     flex: 1;
+    max-width: none;
     border-right: 0;
     border-bottom: 1px solid var(--workspace-border);
+  }
+
+  .workspace-sidebar-resize {
+    display: none;
   }
 
   .chat-workspace .chat {
@@ -799,8 +886,7 @@
   }
 
   .workspace-search input,
-  .workspace-contact-dialog #targetId,
-  #accountDisplayNameInput {
+  .workspace-contact-dialog #targetId {
     font-size: 16px;
   }
 }

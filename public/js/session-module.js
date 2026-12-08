@@ -13,13 +13,9 @@
       return String(value || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
     }
 
-    function getPeerLabel(id) {
-      const profile = state.accountProfiles && state.accountProfiles[id];
-      return profile && profile.displayName ? profile.displayName : id;
-    }
-
-    function getDisplayName(id) {
-      const label = getPeerLabel(id);
+    function getDisplayName(id, preferNickname = state.accountDisplayMode === 'nickname') {
+      const nickname = preferNickname ? state.accountProfiles[id]?.displayName : '';
+      const label = nickname || id;
       return state.remarks[id] ? `(${state.remarks[id]}) ${label}` : label;
     }
 

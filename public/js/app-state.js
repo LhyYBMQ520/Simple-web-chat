@@ -19,7 +19,7 @@
       identityType: localStorage.getItem('chatIdentityMode') === 'permanent' ? 'permanent' : 'guest',
       accountSessionToken: sessionStorage.getItem('chatAccountSessionToken') || '',
       accountDisplayName: localStorage.getItem('chatAccountDisplayName') || '',
-      accountDisplayMode: localStorage.getItem('chatAccountDisplayMode') === 'nickname' ? 'nickname' : 'id',
+      accountDisplayMode: localStorage.getItem('chatAccountDisplayMode') === 'id' ? 'id' : 'nickname',
       accountProfiles: JSON.parse(localStorage.getItem('chatAccountProfiles') || '{}'),
       ws: null,
       current: null,

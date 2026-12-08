@@ -28,29 +28,28 @@
   function updateUIDDisplay(state) {
     const element = document.getElementById('myId');
     let statusText = '';
-    let statusColor = '#2ecc71';
+    let statusColor;
 
-    if (state.identityType === 'permanent') {
-      statusText = '永久账号';
-      statusColor = '#2563eb';
-    } else if (state.uidStatus === 'expired') {
-      statusText = '❌ 已过期，请刷新页面';
-      statusColor = '#e74c3c';
-    } else if (state.uidStatus === 'about_to_expire') {
-      const minutes = Math.floor(state.uidTTL / 60000);
-      const seconds = Math.floor((state.uidTTL % 60000) / 1000);
-      statusText = `⚠️ 即将过期（${minutes}:${String(seconds).padStart(2, '0')}）`;
-      statusColor = '#f39c12';
-    } else {
-      const hours = Math.floor(state.uidTTL / 3600000);
-      const minutes = Math.floor((state.uidTTL % 3600000) / 60000);
-      statusText = `✓ ${hours}小时${minutes}分钟后过期`;
-      statusColor = '#2ecc71';
+    if (state.identityType !== 'permanent') {
+      if (state.uidStatus === 'expired') {
+        statusText = '❌ 已过期，请刷新页面';
+        statusColor = '#e74c3c';
+      } else if (state.uidStatus === 'about_to_expire') {
+        const minutes = Math.floor(state.uidTTL / 60000);
+        const seconds = Math.floor((state.uidTTL % 60000) / 1000);
+        statusText = `⚠️ 即将过期（${minutes}:${String(seconds).padStart(2, '0')}）`;
+        statusColor = '#f39c12';
+      } else {
+        const hours = Math.floor(state.uidTTL / 3600000);
+        const minutes = Math.floor((state.uidTTL % 3600000) / 60000);
+        statusText = `✓ ${hours}小时${minutes}分钟后过期`;
+        statusColor = '#2ecc71';
+      }
     }
 
     element.innerHTML = `
       <span class="identity-value"></span>
-      <span class="identity-status" style="
+      ${statusText ? `<span class="identity-status" style="
         display: inline-block;
         background: ${statusColor};
         color: white;
@@ -58,7 +57,7 @@
         border-radius: 4px;
         font-size: 12px;
         margin-left: 8px;
-      ">${statusText}</span>
+      ">${statusText}</span>` : ''}
       <button class="copy-btn" onclick="copyMyId()" title="复制ID">
         <i class="fa-solid fa-copy"></i>
       </button>

@@ -15,7 +15,7 @@
     }
   </script>
   <link rel="stylesheet" href="css/style.css?v=202612080141">
-  <link rel="stylesheet" href="css/chat-workspace.css?v=202612080141">
+  <link rel="stylesheet" href="css/chat-workspace.css?v=202612081001">
   <title>L Chat</title>
 </head>
 
@@ -68,7 +68,7 @@
         <span id="workspaceNavAvatar" class="workspace-nav-avatar" aria-hidden="true"><i class="fa-solid fa-user"></i></span><span>我</span>
       </button>
     </nav>
-    <div class="sidebar">
+    <div id="workspaceSidebar" class="sidebar">
       <div class="sidebar-header">
         <div class="sidebar-header-title" id="workspaceTitle">
           <i class="fa-solid fa-comments"></i> 会话列表
@@ -101,27 +101,34 @@
       <div class="workspace-profile" id="workspaceProfile" hidden>
         <div id="workspaceProfileHero" class="workspace-profile-hero" hidden>
           <div id="workspaceProfileAvatar" class="workspace-avatar" aria-hidden="true"></div>
-          <div><strong id="workspaceProfileName"></strong><span id="workspaceProfileType"></span></div>
-        </div>
-        <div class="identity-label-row">
-          <div id="identityLabel">我的ID（24H 有效期）</div>
-          <div class="identity-credential-actions">
-            <button id="exportAccountBtn" type="button" title="导出永久账号凭据（新建账号后请尽快导出保存）" aria-label="导出永久账号凭据"><i class="fa-solid fa-download"></i></button>
-            <button id="importAccountBtn" type="button" title="导入永久账号凭据" aria-label="导入永久账号凭据"><i class="fa-solid fa-upload"></i></button>
+          <div class="workspace-profile-identity">
+            <div class="workspace-profile-name-row">
+              <strong id="workspaceProfileName"></strong>
+              <button id="editAccountDisplayNameBtn" class="workspace-profile-edit" type="button" title="修改昵称" aria-label="修改昵称" aria-haspopup="dialog" hidden>
+                <i class="fa-solid fa-pen" aria-hidden="true"></i>
+              </button>
+            </div>
+            <span id="workspaceProfileType"></span>
           </div>
         </div>
-        <div id="myId"></div>
-        <div class="account-actions">
-          <div id="permanentProfileActions" style="display:none">
-            <input id="accountDisplayNameInput" type="text" maxlength="20" placeholder="设置永久账号昵称">
-            <button id="saveAccountDisplayNameBtn" type="button" title="保存昵称"><i class="fa-solid fa-check"></i> 保存昵称</button>
-            <button id="toggleAccountDisplayModeBtn" type="button" title="切换本机显示自己的昵称或 ID，不影响对方看到的昵称"><i class="fa-solid fa-address-card"></i> 显示昵称</button>
+        <div class="workspace-profile-actions">
+          <div class="identity-label-row">
+            <div id="identityLabel">我的ID（24H 有效期）</div>
+            <div class="identity-credential-actions">
+              <button id="exportAccountBtn" type="button" title="导出永久账号凭据（新建账号后请尽快导出保存）" aria-label="导出永久账号凭据"><i class="fa-solid fa-download"></i></button>
+              <button id="importAccountBtn" type="button" title="导入永久账号凭据" aria-label="导入永久账号凭据"><i class="fa-solid fa-upload"></i></button>
+            </div>
           </div>
+          <div id="myId"></div>
+          <button id="toggleAccountDisplayModeBtn" class="workspace-profile-action" type="button" title="切换本机在会话、请求、引用和通话中显示的昵称或 ID" hidden></button>
+          <button id="switchIdentityModeBtn" class="workspace-profile-action" type="button"></button>
           <input id="accountCredentialInput" type="file" accept="application/json" hidden>
         </div>
-        <button id="switchIdentityModeBtn" class="switch-identity-btn" type="button"></button>
       </div>
     </div>
+    <div id="workspaceSidebarResize" class="workspace-sidebar-resize" role="separator" tabindex="0"
+         aria-label="调整侧栏宽度" aria-orientation="vertical" aria-controls="workspaceSidebar"
+         aria-valuemin="240" aria-valuemax="480" aria-valuenow="300" title="拖动调整侧栏宽度"></div>
 
     <div class="chat">
       <div class="chat-header" id="title">
@@ -184,6 +191,18 @@
     <p id="workspaceRequestStatus" class="workspace-request-status" role="status" hidden></p>
   </dialog>
 
+  <dialog id="accountDisplayNameDialog" class="workspace-profile-dialog" aria-labelledby="accountDisplayNameDialogTitle">
+    <form id="accountDisplayNameForm">
+      <h2 id="accountDisplayNameDialogTitle"><label for="accountDisplayNameInput">修改昵称</label></h2>
+      <input id="accountDisplayNameInput" type="text" maxlength="20" placeholder="设置永久账号昵称" autofocus>
+      <p id="accountDisplayNameError" class="workspace-profile-error" role="alert" hidden></p>
+      <div class="workspace-profile-dialog-actions">
+        <button id="saveAccountDisplayNameBtn" type="submit" title="确认" aria-label="确认"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
+        <button id="cancelAccountDisplayNameBtn" type="button" title="取消" aria-label="取消"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- 备注对话框 -->
   <div id="remarkModalOverlay" class="remark-modal-overlay" style="display:none;">
     <div class="remark-modal">
@@ -239,19 +258,19 @@
   <!-- 测试版本提示：不需要时可注释掉下一行 -->
   <script src="js/test-version-notice-module.js?v=202609120001"></script>
   <script src="js/config.js?v=202608240324"></script>
-  <script src="js/app-state.js?v=202608241307"></script>
+  <script src="js/app-state.js?v=202612081042"></script>
   <script src="js/account-module.js?v=202609140005"></script>
   <script src="js/android-screen-source-module.js?v=202608240324"></script>
   <script src="js/webrtc-module.js?v=202608240324"></script>
   <script src="js/webrtc-ui-module.js?v=202612080108"></script>
-  <script src="js/uid-module.js?v=202612060053"></script>
+  <script src="js/uid-module.js?v=202612080946"></script>
   <script src="js/message-module.js?v=202612060053"></script>
-  <script src="js/session-module.js?v=202612080108"></script>
+  <script src="js/session-module.js?v=202612081042"></script>
   <script src="js/ws-module.js?v=202612042024"></script>
   <script src="js/file-upload-module.js?v=202612042024"></script>
   <script src="js/emoji-data.js?v=202609122034"></script>
   <script src="js/emoji-module.js?v=202609122034"></script>
-  <script src="js/chat-workspace-module.js?v=202612080121"></script>
-  <script src="js/script.js?v=202612080121"></script>
+  <script src="js/chat-workspace-module.js?v=202612081042"></script>
+  <script src="js/script.js?v=202612081042"></script>
 </body>
 </html>
