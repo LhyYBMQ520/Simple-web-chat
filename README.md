@@ -362,7 +362,7 @@ Simple-web-chat/
     │   ├── emoji-module.js          # 表情选择器
     │   ├── test-version-notice-module.js # 测试版本提示弹窗
     │   └── script.js                # 入口与模块装配
-    └── fontawesome-free-7.2.0-web/ # 本地图标库
+    └── fontawesome-free-7.3.1-web/ # 本地图标库
 ```
 
 ## 🔧 核心功能说明
