@@ -173,6 +173,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
   // 与 account-service 的连接并存于 WAL 模式，互不干扰。
   const accountsDB = new Database(path.join(ACCOUNT_DB_DIR, 'accounts.db'));
   accountsDB.pragma('journal_mode = WAL');
+  accountsDB.pragma('foreign_keys = ON');
   accountsDB.exec(`CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
     public_key TEXT UNIQUE NOT NULL,
@@ -330,7 +331,7 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
 
     const conversations = accountsDB.prepare(`
       SELECT peer_id AS peerId, remark, last_message_time AS lastMessageTime, created_at AS createdAt
-      FROM account_conversations WHERE account_id=?
+      FROM account_conversations WHERE account_id=? AND hidden=0
       ORDER BY last_message_time DESC, created_at DESC
     `).all(accountId) as { peerId: string; remark: string | null; lastMessageTime: number | null; createdAt: number }[];
 
@@ -419,10 +420,16 @@ export function createAdminService({ clients, broadcastOnline, uidService, dbSer
       }
     }
 
+    const peers = accountsDB.prepare(`SELECT CASE WHEN sender=? THEN recipient ELSE sender END AS id
+      FROM account_friendships WHERE sender=? OR recipient=?`).all(accountId, accountId, accountId) as { id: string }[];
     accountsDB.prepare('DELETE FROM account_conversations WHERE account_id=? OR peer_id=?').run(accountId, accountId);
     sessionsDB.prepare('DELETE FROM account_sessions WHERE account_id=?').run(accountId);
     accountsDB.prepare('DELETE FROM accounts WHERE id=?').run(accountId);
 
+    for (const { id } of peers) {
+      const socket = clients.get(id)?.ws;
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'contactDeleted', peer: accountId }));
+    }
     kickOnlineClient(accountId);
     broadcastOnline();
     notifyAdmins('accounts');

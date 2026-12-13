@@ -96,6 +96,11 @@ if (process.argv.includes('--fixture')) {
   const token = require('node:crypto').randomUUID();
   const accounts = new Database(path.join(root,'db/accounts/accounts.db'));
   accounts.prepare('INSERT INTO accounts(id,public_key,created_at,last_login_at) VALUES(?,?,?,?)').run(permanentId,'test-public-key',1,1);
+  accounts.prepare('INSERT INTO accounts(id,public_key,created_at,last_login_at) VALUES(?,?,?,?)').run(otherId,'peer-public-key',1,1);
+  accounts.prepare('INSERT INTO account_friendships VALUES(?,?,?,?)').run(permanentId,otherId,1,1);
+  const damagedPeer = 'p_' + 'c'.repeat(24);
+  accounts.prepare('INSERT INTO accounts(id,public_key,created_at,last_login_at) VALUES(?,?,1,1)').run(damagedPeer,'third-public-key');
+  accounts.prepare('INSERT INTO account_friendships VALUES(?,?,1,1)').run(damagedPeer,permanentId);
   accounts.close();
   const sessions = new Database(path.join(root,'db/sessions/account-sessions.db'));
   sessions.prepare('INSERT INTO account_sessions(token_hash,account_id,expires_at,created_at) VALUES(?,?,?,?)')
@@ -106,7 +111,48 @@ if (process.argv.includes('--fixture')) {
   const permanentMessage = await command(permanentSocket,{type:'file_message',to:otherId,msgType:'file',content:{fileKey:permanentUpload.fileKey}},['msg','error']);
   assert.equal(permanentMessage.type,'msg');
   assert.equal(row(permanentUpload.fileKey).expires_at-row(permanentUpload.fileKey).confirmed_at,14*86400000);
+  const unfinished = await upload(permanentId,otherId,token);
+  // A broken chat must not delay deletion of registered objects or affect another pair.
+  const damagedPath = path.join(root,'db/account-chats',permanentId+','+damagedPeer+'.db');
+  const damagedUpload = await upload(permanentId,damagedPeer,token);
+  const damagedKey = damagedUpload.fileKey;
+  const confirmedBeforeDamage = await command(permanentSocket,
+    {type:'file_message',to:damagedPeer,msgType:'file',content:{fileKey:damagedKey}},['msg','error']);
+  assert.equal(confirmedBeforeDamage.type,'msg');
+  const pendingKey = (await upload(permanentId,damagedPeer,token)).fileKey;
   permanentSocket.terminate();
+  await stop();
+  const backup = fs.readFileSync(damagedPath);
+  fs.writeFileSync(damagedPath,'invalid SQLite database');
+  await start(14);
+  const reconnected = await bind(permanentId,token);
+  const result = await command(reconnected,{type:'deleteFriend',peerId:damagedPeer},['contactDeleted','error']);
+  assert.equal(result.peer,damagedPeer);
+  for (const k of [damagedKey,pendingKey]) assert.equal((await download(k)).status,410);
+  await waitFor(()=>!objects.has(damagedKey) && !objects.has(pendingKey));
+  assert.equal(row(permanentUpload.fileKey).state,'active');
+  assert.equal(row(unfinished.fileKey).state,'pending');
+  const requestAgain = {type:'request',to:damagedPeer};
+  assert.equal((await command(reconnected,requestAgain,['friendResult'])).result,'cleaning');
+  fs.writeFileSync(damagedPath,backup);
+  const chatPath = path.join(root,'db/account-chats',permanentId+','+otherId+'.db');
+  const oldKey = 'chat/old-attachment.png';
+  objects.set(oldKey,Buffer.from('legacy'));
+  const chat = new Database(chatPath);
+  chat.prepare('INSERT INTO messages(sender,receiver,file_key) VALUES(?,?,?)').run(otherId,permanentId,oldKey);
+  chat.close();
+  rejectDelete = true;
+  const removed = await command(reconnected,{type:'deleteFriend',peerId:otherId},['contactDeleted','error']);
+  assert.equal(removed.peer,otherId);
+  assert.ok(!fs.existsSync(chatPath));
+  const deletedKeys = [permanentUpload.fileKey,unfinished.fileKey,oldKey];
+  await waitFor(()=>deletedKeys.every(k=>row(k)?.retry_at>Date.now()));
+  for (const k of deletedKeys) assert.equal((await download(k)).status,410);
+  rejectDelete = false;
+  registry.prepare("UPDATE attachments SET retry_at=0,upload_deadline=1 WHERE state='deleting'").run();
+  assert.ok(!fs.existsSync(damagedPath));
+  assert.equal((await command(reconnected,requestAgain,['friendResult'])).result,'sent');
+  reconnected.terminate();
   const socket = await bind('alice');
   const signed = await upload('alice','bob');
   const key = signed.fileKey;
@@ -124,6 +170,7 @@ if (process.argv.includes('--fixture')) {
   const orphan = await upload('alice','bob');
   const originalExpiry = row(key).expires_at;
   socket.terminate(); await stop(); await start(7);
+  await waitFor(()=>deletedKeys.every(k=>row(k).state==='deleted' && !objects.has(k)));
   assert.equal(row(key).expires_at, originalExpiry);
   assert.equal(row(orphan.fileKey).state,'pending');
   const again = await bind('alice');

@@ -117,7 +117,7 @@
     updateHandle();
   }
 
-  function createChatWorkspace({ state, getDisplayName, getOwnIdentity, onSelect, canManageSession, onOptions, onCloseOptions, onSendRequest, onAcceptRequest }) {
+  function createChatWorkspace({ state, getDisplayName, getOwnIdentity, onSelect, canManageSession, onOptions, onCloseOptions, onSendRequest, onAcceptRequest, onIgnoreRequest, onDeleteFriend }) {
     const byId = id => document.getElementById(id);
     const app = document.querySelector('.app');
     const nav = byId('workspaceNav');
@@ -139,6 +139,7 @@
     const unreadBadge = byId('workspaceUnread');
     const requestBadge = byId('workspaceRequestBadge');
     const requestIds = new Set();
+    const friends = new Set();
     const accepting = new Set();
     const activity = new Map();
     let view = 'sessions';
@@ -209,11 +210,24 @@
       const preferNickname = !isSession || state.accountDisplayMode === 'nickname';
       main.append(
         createAvatar(id, online, preferNickname),
-        createIdentity(getDisplayName(id, preferNickname), isSession ? (online ? '在线' : '离线') : id)
+        createIdentity(getDisplayName(id, preferNickname), !isSession ? id :
+          isPermanent() && canManageSession() && !friends.has(id) ? '未添加好友' : online ? '在线' : '离线')
       );
       main.addEventListener('click', () => onSelect(id));
       row.append(main);
-      if (!isSession) return row;
+      if (!isSession) {
+        const remove = createButton('workspace-delete-friend', '删除好友 ' + getDisplayName(id, true), 'fa-user-minus');
+        remove.disabled = !canManageSession();
+        remove.addEventListener('click', () => {
+          if (!friends.has(id) || !canManageSession()) return;
+          const name = getDisplayName(id, true);
+          const label = name === id ? id : name + '（' + id + '）';
+          if (!confirm('确定删除好友 ' + label + ' 吗？\n\n双方的好友关系、会话、备注、聊天记录和附件都会被删除，无法恢复。')) return;
+          if (!canManageSession() || !onDeleteFriend(id)) alert('连接已断开，请重新连接后重试。');
+        });
+        row.append(remove);
+        return row;
+      }
 
       const meta = createElement('span', 'workspace-row-meta');
       const lastActivity = activity.get(id);
@@ -247,10 +261,11 @@
       const name = getDisplayName(id);
       identity.append(
         createAvatar(id, state.onlineUsers.includes(id), state.accountDisplayMode === 'nickname'),
-        createIdentity(name, '聊天请求')
+        createIdentity(name, name === id ? '好友申请' : id)
       );
       const accept = createButton('workspace-request-accept', accepting.has(id) ? '处理中' : '同意');
-      accept.disabled = accepting.has(id);
+      identity.title = id;
+      accept.disabled = accepting.has(id) || !canManageSession();
       accept.addEventListener('click', () => {
         if (onAcceptRequest(id)) {
           accepting.add(id);
@@ -258,7 +273,13 @@
         }
       });
       const dismiss = createButton('workspace-request-dismiss', '忽略来自 ' + name + ' 的请求', 'fa-xmark');
-      dismiss.addEventListener('click', () => removeRequest(id));
+      dismiss.disabled = accept.disabled;
+      dismiss.addEventListener('click', () => {
+        if (onIgnoreRequest(id)) {
+          accepting.add(id);
+          render();
+        }
+      });
       row.append(identity, accept, dismiss);
       return row;
     }
@@ -276,7 +297,7 @@
       if (!enabled) return;
       const ids = state.sessions.filter(id => typeof id === 'string' && id && (isPermanent() ? accountIdPattern.test(id) : !id.startsWith('p_')));
       const query = search.value.trim().toLocaleLowerCase();
-      const matching = ids.filter(id => id.includes(query) || getDisplayName(id, true).toLocaleLowerCase().includes(query));
+      const matching = (view === 'contacts' ? Array.from(friends) : ids).filter(id => id.includes(query) || getDisplayName(id, true).toLocaleLowerCase().includes(query));
       updateBadges(ids);
       if (view === 'sessions') {
         matching.sort((a, b) => (activity.get(b) || 0) - (activity.get(a) || 0));
@@ -322,11 +343,11 @@
       const permanent = isPermanent();
       contactsTab.hidden = !permanent;
       byId('workspaceProfileType').textContent = permanent ? '永久账号' : '游客模式';
-      const action = permanent ? '添加联系人' : '发起聊天';
+      const action = permanent ? '添加好友' : '发起聊天';
       addContact.title = action;
       addContact.setAttribute('aria-label', action);
       byId('workspaceContactDialogTitle').textContent = action;
-      byId('workspaceContactDialogHelp').textContent = permanent ? '输入对方的永久账号 ID，发送聊天请求。' : '输入对方的游客 ID，发送聊天请求。';
+      byId('workspaceContactDialogHelp').textContent = permanent ? '输入对方的永久账号 ID，发送好友申请。' : '输入对方的游客 ID，发送聊天请求。';
       byId('workspaceEmptyChatHelp').textContent = permanent ? '从左侧打开聊天，或添加联系人开始对话。' : '从左侧打开聊天，或通过游客 ID 开始对话。';
       byId('workspaceProfileHero').hidden = false;
       updateOwnProfile();
@@ -352,12 +373,47 @@
       const permanent = isPermanent();
       if (!id || id === state.myId || (permanent ? !accountIdPattern.test(id) : id.startsWith('p_'))) {
         showRequestStatus(permanent ? '请输入有效的对方永久账号 ID。' : '请输入有效的对方游客 ID。', true);
-      } else if (state.sessions.includes(id)) {
-        showRequestStatus('已有与对方的会话。');
-      } else if (onSendRequest(id)) {
-        showRequestStatus('请求已发送，等待对方同意。');
+      } else if (permanent ? friends.has(id) : state.sessions.includes(id)) {
+        showRequestStatus(permanent ? '对方已是你的好友。' : '已有与对方的会话。');
+      } else if (permanent && requestIds.has(id)) {
+        showRequestStatus('对方已申请添加你，请在“联系人”中处理。');
+      } else if (canManageSession() && onSendRequest(id)) {
+        showRequestStatus(permanent ? '正在发送申请…' : '请求已发送，等待对方同意。');
       } else {
         showRequestStatus('未连接，稍后再试。', true);
+      }
+    }
+
+    function syncContacts(contacts, requests) {
+      friends.clear();
+      requestIds.clear();
+      accepting.clear();
+      for (const contact of contacts) friends.add(contact.id);
+      for (const request of requests) requestIds.add(request.id);
+    }
+
+    function handleFriendResult({ action, peer, result }) {
+      if (action === 'request') {
+        const messages = {
+          sent: '好友申请已发送，等待对方同意。',
+          pending: '已发送过申请，等待对方同意。',
+          incoming: '对方已申请添加你，请在“联系人”中处理。',
+          friends: '对方已是你的好友。',
+          cleaning: '旧聊天记录正在清理，请稍后重新申请。',
+          invalid: '账号不存在或不可用。'
+        };
+        const message = messages[result] || '发送失败，请重试。';
+        if (contactDialog.open && targetInput.value.trim() === peer) {
+          showRequestStatus(message, result === 'invalid' || result === 'failed');
+        } else if (result === 'invalid' || result === 'failed') alert(message);
+        return;
+      }
+      accepting.delete(peer);
+      if (result === 'ignored' || result === 'missing' || result === 'friends') {
+        removeRequest(peer);
+      } else {
+        render();
+        alert(result === 'invalid' ? '该账号不可用。' : '处理失败，请重试。');
       }
     }
 
@@ -373,6 +429,7 @@
     }
 
     function finishRequest(id) {
+      if (isPermanent()) friends.add(id);
       const acceptedHere = accepting.has(id);
       removeRequest(id);
       if (contactDialog.open && targetInput.value.trim() === id) {
@@ -380,6 +437,11 @@
         else contactDialog.close();
       }
       return acceptedHere;
+    }
+
+    function removeContact(id) {
+      friends.delete(id);
+      removeRequest(id);
     }
 
     function resetAcceptingRequests() {
@@ -444,12 +506,14 @@
 
     tabs.forEach(tab => tab.addEventListener('click', () => showView(tab.dataset.workspaceView)));
     search.addEventListener('input', render);
-    addContact.addEventListener('click', () => {
-      targetInput.value = '';
+    function openRequest(id = '') {
+      targetInput.value = id;
       showRequestStatus('');
       contactDialog.showModal();
       targetInput.focus();
-    });
+    }
+    addContact.addEventListener('click', () => openRequest());
+    targetInput.addEventListener('input', () => showRequestStatus(''));
     targetInput.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault();
@@ -459,6 +523,7 @@
 
     return {
       enable, showView, setChatOpen, render, updateOwnProfile, submitRequest, showRequestError,
+      syncContacts, handleFriendResult, removeContact, openRequest, isFriend: id => friends.has(id),
       addRequest, finishRequest, resetAcceptingRequests, syncActivity, recordActivity, removeActivity,
       restoreGuestActivity, clearGuestActivity
     };

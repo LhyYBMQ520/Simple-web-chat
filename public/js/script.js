@@ -33,6 +33,15 @@
   }
 
   function getConnectionUIModel() {
+    if (state.connectionState === 'replaced') {
+      return {
+        className: 'disconnected',
+        icon: 'fa-solid fa-circle-xmark',
+        text: '已下线',
+        title: '此账号已在其他页面或设备连接'
+      };
+    }
+
     if (state.connectionState === 'connected') {
       const latencyText = Number.isFinite(state.connectionLatency) ? `${state.connectionLatency}ms` : '--ms';
       return {
@@ -82,18 +91,24 @@
     `;
   }
 
+  function canWriteChat(peer) {
+    return !!peer && (state.identityType === 'guest' || workspace.isFriend(peer));
+  }
+
   function render() {
     workspace.render();
     sessionModule.updateChatHeader();
+    const legacy = state.current && !canWriteChat(state.current);
+    document.querySelector('.chat-workspace').classList.toggle('needs-friend', Boolean(legacy));
   }
 
-  function addSession(id) {
+  function addSession(id, sync = true) {
     if (!state.sessions.includes(id)) {
       state.sessions.push(id);
       appStateModule.persistSessions(state);
       const createdAt = Date.now();
       workspace.recordActivity(id, createdAt);
-      if (state.identityType === 'permanent' && id.startsWith('p_')) {
+      if (sync && state.identityType === 'permanent' && id.startsWith('p_')) {
         wsModule.updateConversation(id, state.remarks[id] || null, createdAt);
       }
       render();
@@ -171,7 +186,7 @@
 
   function stageFiles(files) {
     const peer = state.current;
-    if (!peer) return [];
+    if (!canWriteChat(peer)) return [];
     const items = [];
     for (const file of files) {
       if (!fileUploadModule.validateSize(file)) continue;
@@ -214,6 +229,10 @@
     const editing = editingMessageId !== null;
     if (!peer || (!text && (editing || !items.length)) || (!editing && items.length && sendingAttachments)) return;
 
+    if (!canWriteChat(peer)) {
+      workspace.openRequest(peer);
+      return;
+    }
     if (!wsModule.isOpen()) {
       alert('连接未就绪，请稍后重试');
       return;
@@ -236,7 +255,7 @@
   }
 
   function editOwnMessage(messageId) {
-    if (!state.current || !Number.isInteger(messageId)) return;
+    if (!canWriteChat(state.current) || !Number.isInteger(messageId)) return;
 
     const target = document.querySelector(`.msg[data-message-id="${messageId}"]`);
     const textEl = target ? target.querySelector('.msg-text') : null;
@@ -254,7 +273,7 @@
   }
 
   function recallOwnMessage(messageId) {
-    if (!state.current || !Number.isInteger(messageId)) return;
+    if (!canWriteChat(state.current) || !Number.isInteger(messageId)) return;
 
     if (!confirm('确定要撤回这条消息吗？')) return;
 
@@ -272,6 +291,10 @@
       return;
     }
 
+    if (!state.sessions.includes(id)) {
+      if (!canManageSession() || !workspace.isFriend(id)) return;
+      addSession(id);
+    }
     switchComposer(id);
     messageModule.clearMessages();
     clearQuoteState();
@@ -312,7 +335,8 @@
   }
 
   function confirmDelete(id) {
-    if (canManageSession() && confirm('确定要删除此会话吗？') && canManageSession()) {
+    const prompt = workspace.isFriend(id) ? '从列表移除此会话？好友、备注和聊天记录会保留。' : '确定要删除此会话吗？';
+    if (canManageSession() && confirm(prompt) && canManageSession()) {
       deleteSession(id);
     }
   }
@@ -339,8 +363,15 @@
 
     // 永久账号：服务端是真相源，用 bindResult 返回的会话列表覆盖本地缓存
     if (state.identityType === 'permanent' && Array.isArray(d.conversations)) {
+      const previous = state.sessions;
       state.sessions = [];
       state.remarks = {};
+      workspace.syncContacts(d.friends || [], d.requests || []);
+      for (const { id, displayName, remark } of [...(d.friends || []), ...(d.requests || [])]) {
+        state.accountProfiles[id] = { id, displayName };
+        if (remark) state.remarks[id] = remark;
+      }
+      localStorage.setItem('chatAccountProfiles', JSON.stringify(state.accountProfiles));
       workspace.syncActivity(d.conversations);
       d.conversations.forEach(function (conv) {
         if (!conv || typeof conv.peerId !== 'string' || !conv.peerId.startsWith('p_')) return;
@@ -352,6 +383,15 @@
       appStateModule.persistSessions(state);
       appStateModule.persistRemarks(state);
       permanentSessionBound = true;
+      if (state.current && !state.sessions.includes(state.current)) backToSessions();
+      const callPeer = webrtcModule?.getCallState().callPeerId;
+      if (callPeer && !workspace.isFriend(callPeer)) webrtcModule.endCall(false);
+      for (const peer of previous) {
+        if (!workspace.isFriend(peer) && !state.sessions.includes(peer)) {
+          delete state.unreadCount[peer];
+          discardDraft(peer);
+        }
+      }
       render();
     }
 
@@ -443,6 +483,7 @@
 
   function handleRequest(d) {
     if (state.identityType === 'permanent') {
+      if (d.profile) handleProfile(d.profile);
       workspace.addRequest(d.from);
       return;
     }
@@ -452,8 +493,10 @@
   }
 
   function handleAccepted(d) {
+    if (d.profile) handleProfile(d.profile);
     const acceptedHere = workspace.finishRequest(d.from);
-    addSession(d.from);
+    addSession(d.from, false);
+    render();
     if ((state.identityType === 'guest' || acceptedHere) && state.current !== d.from) select(d.from);
   }
 
@@ -526,9 +569,11 @@
       }
     }
 
-    // Notify WebRTC module - WebSocket reconnected, but media stream stays
-    if (webrtcModule && nextState === 'connected' && webrtcModule.isCallActive()) {
-      // Media path unaffected by signaling reconnect, no action needed
+    if (nextState === 'replaced') {
+      webrtcModule?.endCall(false);
+      fileUploadModule.cancelUpload();
+      document.getElementById('uploadProgress').style.display = 'none';
+      document.getElementById('sessionReplacedDialog').showModal();
     }
   }
 
@@ -708,7 +753,9 @@
     onOptions: sessionModule.showContextMenu,
     onCloseOptions: sessionModule.closeContextMenu,
     onSendRequest: id => wsModule.sendRequest(id),
-    onAcceptRequest: acceptRequest
+    onAcceptRequest: acceptRequest,
+    onIgnoreRequest: id => wsModule.sendIgnore(id),
+    onDeleteFriend: id => wsModule.deleteFriend(id)
   });
 
   messageModule = messageModuleFactory.createMessageModule({
@@ -729,6 +776,19 @@
       onProfile: handleProfile,
       onError: handleError,
       onRequest: handleRequest,
+      onFriendResult: workspace.handleFriendResult,
+      onContactDeleted: peer => {
+        if (webrtcModule?.getCallState().callPeerId === peer) webrtcModule.endCall(false);
+        if (pendingByPeer.get(peer)?.some(item => item.sending)) fileUploadModule.cancelUpload();
+        if (state.contextMenuTargetId === peer) {
+          sessionModule.closeContextMenu();
+          sessionModule.closeRemarkModal();
+        }
+        workspace.removeContact(peer);
+        delete state.remarks[peer];
+        appStateModule.persistRemarks(state);
+        handleChatDeleted({ uid1: state.myId, uid2: peer });
+      },
       onAccepted: handleAccepted,
       onHistory: handleHistory,
       onMsg: handleMsg,
@@ -887,7 +947,7 @@
   };
 
   global.startAudioCall = function () {
-    if (!webrtcModule || !state.current) return;
+    if (!webrtcModule || !canWriteChat(state.current)) return;
     if (webrtcModule.isCallActive()) {
       alert('当前正在通话中，请先挂断');
       return;
@@ -896,7 +956,7 @@
   };
 
   global.startVideoCall = function () {
-    if (!webrtcModule || !state.current) return;
+    if (!webrtcModule || !canWriteChat(state.current)) return;
     if (webrtcModule.isCallActive()) {
       alert('当前正在通话中，请先挂断');
       return;
@@ -905,7 +965,7 @@
   };
 
   global.startScreenShare = function () {
-    if (!webrtcModule || !state.current) return;
+    if (!webrtcModule || !canWriteChat(state.current)) return;
     if (webrtcModule.isCallActive()) {
       alert('当前正在通话中，请先挂断');
       return;
@@ -945,7 +1005,7 @@
   }
 
   function quoteMessage(message) {
-    if (!message || message.status !== MESSAGE_STATUS.NORMAL) return;
+    if (!canWriteChat(state.current) || !message || message.status !== MESSAGE_STATUS.NORMAL) return;
     quotedMessage = {
       id: message.id,
       sender: message.sender,
@@ -1016,10 +1076,17 @@
       workspace.showView('profile');
       showCredentialExportHint();
     }
+    const replacedDialog = document.getElementById('sessionReplacedDialog');
+    replacedDialog.addEventListener('cancel', event => event.preventDefault());
+    document.getElementById('resumeSessionBtn').onclick = () => {
+      replacedDialog.close();
+      wsModule.connect();
+    };
     wsModule.connect();
     render();
 
     document.getElementById('sendRequestBtn').onclick = workspace.submitRequest;
+    document.getElementById('addChatFriend').onclick = () => workspace.openRequest(state.current);
     document.getElementById('exportAccountBtn').onclick = async () => {
       if (state.identityType !== 'permanent') return alert('游客模式没有永久账号凭据');
       try {

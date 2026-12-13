@@ -342,6 +342,7 @@
 }
 
 .workspace-row-more,
+.workspace-delete-friend,
 .workspace-request-dismiss {
   flex: 0 0 32px;
   width: 32px;
@@ -639,6 +640,16 @@
   text-align: center;
 }
 
+.chat-workspace.needs-friend #addChatFriend {
+  align-self: center;
+  margin: 12px;
+}
+
+.chat-workspace:not(.needs-friend) #addChatFriend,
+.chat-workspace.needs-friend .msg-actions,
+.chat-workspace.needs-friend #attachmentDrafts,
+.chat-workspace.needs-friend .chat-header-call-actions,
+.chat-workspace.needs-friend .input-bar,
 .chat-workspace:not(.is-chat-open) .chat-header,
 .chat-workspace:not(.is-chat-open) .input-bar,
 .chat-workspace.is-chat-open .workspace-empty-chat {
@@ -709,7 +720,7 @@
   height: 40px;
 }
 
-.workspace-contact-dialog #sendRequestBtn {
+.workspace-contact-dialog :is(#sendRequestBtn, #resumeSessionBtn) {
   min-height: 40px;
   background: #2563eb;
 }
@@ -770,6 +781,11 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .workspace-delete-friend:enabled:hover {
+    color: #b91c1c;
+    background: #fee2e2;
+  }
+
   .workspace-tab:not([aria-current="page"]):hover,
   .workspace-row-more:enabled:hover,
   .workspace-request-dismiss:hover {

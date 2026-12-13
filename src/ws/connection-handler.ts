@@ -38,6 +38,7 @@ export interface ConnectionHandlerDeps {
   storageService: StorageService;
   attachments: AttachmentService;
   accountService: AccountService;
+  sweepAttachments: () => void;
   adminRegister: (token: string, ws: WebSocket) => boolean;
   adminNotify: (topic: 'accounts' | 'chats' | 'uids' | 'monitor' | 'logs') => void;
 }
@@ -52,6 +53,8 @@ type WSMessage =
   | { type: 'updateRemark'; peerId?: unknown; remark?: unknown }
   | { type: 'request'; to: string }
   | { type: 'accept'; from: string }
+  | { type: 'ignore'; from: string }
+  | { type: 'deleteFriend'; peerId: string }
   | { type: 'getHistory'; with: string }
   | { type: 'activeChat'; with?: string }
   | { type: 'message'; to: string; content: unknown; quoteId?: unknown }
@@ -68,7 +71,17 @@ type WSMessage =
   | { type: 'callAnswer'; to: string; sdp: unknown }
   | { type: 'iceCandidate'; to: string; candidate: unknown };
 
-export function createConnectionHandler({ clients, broadcastOnline, uidService, dbService, storageService, attachments, accountService, adminRegister, adminNotify }: ConnectionHandlerDeps) {
+export function createConnectionHandler({ clients, broadcastOnline, uidService, dbService, storageService, attachments, accountService, sweepAttachments, adminRegister, adminNotify }: ConnectionHandlerDeps) {
+  function registerClient(id: string, client: ClientInfo) {
+    const previous = clients.get(id)?.ws;
+    clients.set(id, client);
+    // Only a successfully bound page can take over. The old close handler checks socket ownership.
+    if (previous && previous.readyState === WebSocket.OPEN) {
+      previous.send(JSON.stringify({ type: 'sessionReplaced' }));
+      previous.close(4001, 'session replaced');
+    }
+  }
+
   return (ws: WebSocket, req: IncomingMessage): void => {
     let uid: string | undefined;
 
@@ -98,17 +111,19 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
         }
 
         if (msg.type === 'bind') {
-          uid = msg.uid;
-          const isPermanent = uid.startsWith('p_');
+          if (uid || typeof msg.uid !== 'string' || !msg.uid) return;
+          const isPermanent = msg.uid.startsWith('p_');
           if (isPermanent) {
-            if (!msg.authToken || !accountService.verifySession(msg.authToken, uid)) {
+            if (typeof msg.authToken !== 'string' || !accountService.verifySession(msg.authToken, msg.uid)) {
               ws.send(JSON.stringify({ type: 'bindResult', success: false, reason: 'account_auth_failed', message: '永久账号认证已失效，请重新登录' }));
               return;
             }
-            clients.set(uid, { ws, status: 'permanent', expiresAt: null, activeChat: null, identityType: 'permanent', accountId: uid, connectedAt: Date.now(), ip });
+            uid = msg.uid;
+            registerClient(uid, { ws, status: 'permanent', expiresAt: null, activeChat: null, identityType: 'permanent', accountId: uid, connectedAt: Date.now(), ip });
             const profile = accountService.getAccount(uid);
             const conversations = accountService.getConversations(uid);
-            ws.send(JSON.stringify({ type: 'bindResult', success: true, ttl: null, status: 'permanent', identityType: 'permanent', profile, conversations }));
+            ws.send(JSON.stringify({ type: 'bindResult', success: true, ttl: null, status: 'permanent',
+              identityType: 'permanent', profile, conversations, ...accountService.getContacts(uid) }));
             for (const [peerId, peer] of clients) {
               if (peerId !== uid && peer.identityType === 'permanent' && peer.ws.readyState === WebSocket.OPEN) {
                 const peerProfile = accountService.getAccount(peerId);
@@ -126,7 +141,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
             adminNotify('monitor');
             return;
           }
-          const uidStatus = uidService.registerUID(uid);
+          const uidStatus = uidService.registerUID(msg.uid);
 
           if (!uidStatus.valid) {
             ws.send(JSON.stringify({
@@ -135,12 +150,13 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
               reason: 'uid_expired',
               message: '您的 UID 已过期，请刷新页面生成新的 UID'
             }));
-            console.log(`[绑定失败] UID: ${uid} 已过期 | IP: ${ip}`);
+            console.log(`[绑定失败] UID: ${msg.uid} 已过期 | IP: ${ip}`);
             return;
           }
 
+          uid = msg.uid;
           const uidInfo = uidService.getUIDInfo(uid);
-          clients.set(uid, {
+          registerClient(uid, {
             ws,
             status: uidStatus.status,
             expiresAt: uidInfo ? uidInfo.expiresAt : null,
@@ -162,22 +178,82 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
           broadcastOnline();
           adminNotify('monitor');
           adminNotify('uids');
+          return;
         }
 
-        const peerId = 'to' in msg && typeof msg.to === 'string'
-          ? msg.to
-          : 'with' in msg && typeof msg.with === 'string'
-            ? msg.with
-            : 'from' in msg && typeof msg.from === 'string'
-              ? msg.from
-              : null;
+        if (!uid || clients.get(uid)?.ws !== ws) {
+          ws.send(JSON.stringify({ type: 'error', message: '请重新连接并完成身份验证' }));
+          return;
+        }
+        // 按操作选取实际使用的对端，避免附带其他字段绕过校验。
+        const peerId = msg.type === 'getHistory' || msg.type === 'activeChat' ? msg.with
+          : msg.type === 'accept' || msg.type === 'ignore' || msg.type === 'callAccept' || msg.type === 'callReject' ? msg.from
+          : 'to' in msg ? msg.to : undefined;
         const attachmentKey = msg.type === 'file_message' ? (msg.content as {fileKey?: unknown} | null)?.fileKey : undefined;
         const fileKey = typeof attachmentKey === 'string' ? attachmentKey : undefined;
-        if (uid && peerId) {
-          const selfType = uid.startsWith('p_') ? 'permanent' : 'guest';
-          const peerType = peerId.startsWith('p_') ? 'permanent' : 'guest';
-          if (peerType !== selfType) {
-            ws.send(JSON.stringify({ type: 'error', fileKey, message: '不允许跨账号类型通信' }));
+        const permanent = uid.startsWith('p_');
+        if (msg.type === 'deleteFriend') {
+          const peer = msg.peerId;
+          try {
+            if (!permanent || typeof peer !== 'string' || !accountService.deleteFriend(uid, peer)) {
+              ws.send(JSON.stringify({ type: 'error', message: '只能删除已添加的好友' }));
+              return;
+            }
+          } catch (error) {
+            console.error('[删除好友]', error);
+            ws.send(JSON.stringify({ type: 'error', message: '删除好友失败，请稍后重试' }));
+            return;
+          }
+          sweepAttachments();
+          for (const [id, other] of [[uid, peer], [peer, uid]]) {
+            const client = clients.get(id);
+            if (!client) continue;
+            if (client.activeChat === other) client.activeChat = null;
+            if (client.ws.readyState === WebSocket.OPEN) {
+              client.ws.send(JSON.stringify({ type: 'contactDeleted', peer: other }));
+            }
+          }
+          adminNotify('accounts');
+          adminNotify('chats');
+          return;
+        }
+        if (permanent && (msg.type === 'request' || msg.type === 'accept' || msg.type === 'ignore')) {
+          const peer = typeof peerId === 'string' ? peerId : '';
+          let result;
+          try {
+            result = accountService.handleFriend(uid, peer, msg.type);
+          } catch (err) {
+            console.error('[好友申请]', err);
+            result = 'failed';
+          }
+          const target = clients.get(peer)?.ws;
+          if (result === 'accepted') {
+            ws.send(JSON.stringify({ type: 'accepted', from: peer, profile: accountService.getAccount(peer) }));
+            if (target?.readyState === WebSocket.OPEN) {
+              target.send(JSON.stringify({ type: 'accepted', from: uid, profile: accountService.getAccount(uid) }));
+            }
+            adminNotify('accounts');
+          } else {
+            ws.send(JSON.stringify({ type: 'friendResult', action: msg.type, peer, result }));
+            if (result === 'sent' && target?.readyState === WebSocket.OPEN) {
+              target.send(JSON.stringify({ type: 'request', from: uid, profile: accountService.getAccount(uid) }));
+            }
+          }
+          return;
+        }
+
+        if (msg.type === 'ignore') return;
+        if (typeof peerId === 'string' && peerId.startsWith('p_') !== permanent) {
+          ws.send(JSON.stringify({ type: 'error', fileKey, message: '不允许跨账号类型通信' }));
+          return;
+        }
+        if (permanent && msg.type !== 'syncConversations' && msg.type !== 'updateConversation'
+            && msg.type !== 'deleteConversation' && msg.type !== 'updateRemark'
+            && !(msg.type === 'activeChat' && !peerId)) {
+          const history = msg.type === 'getHistory' || msg.type === 'activeChat';
+          if (!peerId || typeof peerId !== 'string' || (!accountService.areFriends(uid, peerId)
+              && !(history && accountService.hasConversation(uid, peerId)))) {
+            ws.send(JSON.stringify({ type: 'error', fileKey, message: '请先添加对方为好友' }));
             return;
           }
         }
@@ -186,7 +262,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
           if (!uid || !uid.startsWith('p_') || !clients.has(uid)) return;
           if (!Array.isArray(msg.conversations)) return;
           for (const item of msg.conversations) {
-            if (!item || typeof item.peerId !== 'string') continue;
+            if (!item || typeof item.peerId !== 'string' || !accountService.areFriends(uid, item.peerId)) continue;
             const remark = item.remark === undefined || item.remark === null ? null : String(item.remark).trim();
             const lastMessageTime = Number(item.lastMessageTime);
             accountService.upsertConversation(uid, item.peerId, remark, Number.isFinite(lastMessageTime) ? lastMessageTime : null);
@@ -199,7 +275,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
         if (msg.type === 'updateConversation') {
           if (!uid || !uid.startsWith('p_') || !clients.has(uid)) return;
           const peerId = typeof msg.peerId === 'string' ? msg.peerId : null;
-          if (!peerId) return;
+          if (!peerId || !accountService.areFriends(uid, peerId)) return;
           const remark = msg.remark === undefined || msg.remark === null ? null : String(msg.remark).trim();
           const lastMessageTime = Number(msg.lastMessageTime);
           accountService.upsertConversation(uid, peerId, remark, Number.isFinite(lastMessageTime) ? lastMessageTime : null);
@@ -217,7 +293,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
         if (msg.type === 'updateRemark') {
           if (!uid || !uid.startsWith('p_') || !clients.has(uid)) return;
           const peerId = typeof msg.peerId === 'string' ? msg.peerId : null;
-          if (!peerId) return;
+          if (!peerId || !accountService.hasConversation(uid, peerId)) return;
           const remark = msg.remark === undefined || msg.remark === null ? null : String(msg.remark).trim();
           if (remark !== null && remark.length > 20) return;
           accountService.updateRemark(uid, peerId, remark);
@@ -389,6 +465,7 @@ export function createConnectionHandler({ clients, broadcastOnline, uidService, 
             const upload = attachments.forConfirmation(key, sender, peer);
             const object = upload.state === 'pending' ? await storageService.getObjectInfo(key) : null;
             if (clients.get(sender)?.ws !== ws || uid !== sender || uidService.isUIDExpired(sender)) return;
+            if (permanent && !accountService.areFriends(sender, peer)) throw new Error('好友关系已解除');
             if (object && object.size > MAX_FILE_SIZE) throw new Error('附件实际大小超出限制');
             const chat = dbService.getSessionDB(sender, peer);
             const target = clients.get(peer);

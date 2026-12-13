@@ -92,6 +92,8 @@ app.get('/api/download', async (req, res) => {
       ? fileName
       : fileKey.split('/').pop() || 'download';
     const presignedUrl = await storageService.generateDownloadUrl(fileKey, attachment?.name || safeName, ttl, !!attachment && req.query.preview === '1');
+    const latest = attachments.get(fileKey);
+    if (latest && latest.state !== 'active') { res.sendStatus(410); return; }
     res.redirect(307, presignedUrl);
   } catch (err) {
     console.error('[下载签名] 失败:', (err as Error).message);
@@ -200,6 +202,10 @@ app.post('/api/upload/presign', async (req, res) => {
       res.status(400).json({ error: '缺少有效的目标会话，请刷新后重试' });
       return;
     }
+    if (isPermanent && !accountService.areFriends(uid, to)) {
+      res.status(403).json({ error: '请先添加对方为好友' });
+      return;
+    }
     if (typeof fileName !== 'string' || !fileName || typeof contentType !== 'string' || !contentType) {
       res.status(400).json({ error: '缺少 fileName 或 contentType' });
       return;
@@ -220,6 +226,10 @@ app.post('/api/upload/presign', async (req, res) => {
 
     console.log(`[上传预签名] 请求: fileName=${fileName} contentType=${contentType}`);
     const result = await storageService.generateUploadUrl(isPermanent ? 'account-chats' : 'guest-chats', fileName, contentType);
+    if (isPermanent && !accountService.areFriends(uid, to)) {
+      res.status(403).json({ error: '好友关系已解除' });
+      return;
+    }
     attachments.register(result.fileKey, fileName, uid, to);
     res.json(result);
   } catch (err) {
@@ -440,11 +450,22 @@ wss.on('connection', createConnectionHandler({
   storageService,
   attachments,
   accountService,
+  sweepAttachments,
   adminRegister: (token, ws) => adminService.registerAdminSocket(token, ws),
   adminNotify: topic => adminService.notifyAdmins(topic)
 }));
 
 function sweepAttachments() {
+  for (const { first, second } of accountService.pendingChatDeletes()) {
+    try {
+      // 已登记的附件先失效，不依赖旧聊天库能否读取。
+      attachments.enqueueChatDelete(first, second);
+      dbService.purgeFriendChat(first, second, attachments.enqueueLegacyDeletes);
+      accountService.finishChatDelete(first, second);
+    } catch (error) {
+      console.error('[好友聊天清理] 稍后重试', error);
+    }
+  }
   void attachments.sweep().catch(error => console.error('[附件清理]', error));
 }
 sweepAttachments();

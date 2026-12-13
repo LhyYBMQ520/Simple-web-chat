@@ -33,6 +33,7 @@ export function createAttachmentService(storage: StorageService, directory = pat
   );
   CREATE INDEX IF NOT EXISTS attachment_expiry ON attachments(expires_at) WHERE state='active';
   CREATE INDEX IF NOT EXISTS attachment_pending ON attachments(upload_deadline) WHERE state='pending';
+  CREATE INDEX IF NOT EXISTS attachment_pair ON attachments(uploader, peer);
   CREATE INDEX IF NOT EXISTS attachment_retry ON attachments(retry_at) WHERE state='deleting'`);
 
   function get(key: string) {
@@ -79,6 +80,17 @@ export function createAttachmentService(storage: StorageService, directory = pat
       ON CONFLICT(file_key) DO UPDATE SET state='deleting',retry_at=0 WHERE state IN ('active','pending')`).run(key);
   }
 
+  function enqueueChatDelete(a: string, b: string) {
+    db.prepare(`UPDATE attachments SET state='deleting',retry_at=0
+      WHERE state IN ('active','pending') AND ((uploader=? AND peer=?) OR (uploader=? AND peer=?))`).run(a, b, b, a);
+  }
+
+  const enqueueLegacyDeletes: (keys: string[]) => void = db.transaction((keys: string[]) => {
+    // A legacy message must not delete a registered object owned by another conversation.
+    const legacy = db.prepare("INSERT OR IGNORE INTO attachments(file_key,state) VALUES(?,'deleting')");
+    for (const key of keys) legacy.run(key);
+  });
+
   const running = new Map<string, Promise<boolean>>();
   function deleteQueued(key: string): Promise<boolean> {
     const existing = running.get(key);
@@ -123,6 +135,6 @@ export function createAttachmentService(storage: StorageService, directory = pat
       }
     } finally { sweeping = false; }
   }
-  return { register, get, forConfirmation, confirm, enqueueDelete, deleteQueued, sweep, close: (): void => { db.close(); } };
+  return { register, get, forConfirmation, confirm, enqueueDelete, enqueueChatDelete, enqueueLegacyDeletes, deleteQueued, sweep, close: (): void => { db.close(); } };
 }
 export type AttachmentService = ReturnType<typeof createAttachmentService>;

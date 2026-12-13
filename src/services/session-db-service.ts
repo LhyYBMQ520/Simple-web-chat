@@ -48,6 +48,7 @@ export interface SessionDBService {
   closeSessionDB(uid1: string, uid2: string): void;
   closeAllSessionDBs(): void;
   deleteSessionDBFile(uid1: string, uid2: string): boolean;
+  purgeFriendChat(uid1: string, uid2: string, queue: (keys: string[]) => void): void;
   listMessageFilesWithCount(dir: string): { file: string; uid1: string; uid2: string; size: number; mtime: number; count: number | null }[];
   deleteAllSessionDBsForUID(targetUID: string): void;
   cleanupOrphanedDBFiles(): void;
@@ -208,6 +209,25 @@ export function createSessionDBService(): SessionDBService {
     };
 
     tryDelete();
+  }
+
+  function purgeFriendChat(uid1: string, uid2: string, queue: (keys: string[]) => void) {
+    const file = getSessionDBPath(uid1, uid2);
+    closeSessionDB(uid1, uid2);
+    if (!fs.existsSync(file)) return;
+    const keys: string[] = [];
+    const chat = new Database(file, { readonly: true, fileMustExist: true });
+    try {
+      if (chat.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='file_key'").get()) {
+        const rows = chat.prepare("SELECT DISTINCT file_key FROM messages WHERE file_key IS NOT NULL AND file_key != ''").pluck();
+        for (const key of rows.iterate()) keys.push(key as string);
+      }
+    } finally {
+      chat.close();
+    }
+    // Persist the keys before unlinking. Failed unlinks are retried via account_chat_cleanup.
+    queue(keys);
+    fs.rmSync(file, { force: true });
   }
 
   function deleteSessionDBFile(uid1: string, uid2: string): boolean {
@@ -403,6 +423,7 @@ export function createSessionDBService(): SessionDBService {
     collectFileKeys,
     closeSessionDB,
     closeAllSessionDBs,
+    purgeFriendChat,
     deleteSessionDBFile,
     listMessageFilesWithCount,
     deleteAllSessionDBsForUID,

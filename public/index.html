@@ -15,7 +15,7 @@
     }
   </script>
   <link rel="stylesheet" href="css/style.css?v=202612080141">
-  <link rel="stylesheet" href="css/chat-workspace.css?v=202612081001">
+  <link rel="stylesheet" href="css/chat-workspace.css?v=202612131627">
   <title>L Chat</title>
 </head>
 
@@ -148,6 +148,9 @@
         </button>
       </div>
       <div id="attachmentDrafts" class="attachment-drafts" aria-label="待发送附件" hidden></div>
+      <button type="button" id="addChatFriend" class="workspace-request-accept">
+        <i class="fa-solid fa-user-plus" aria-hidden="true"></i> 添加好友
+      </button>
       <div class="input-bar">
         <input type="file" id="fileInput" accept="image/*" style="display:none" multiple>
         <input type="file" id="docInput" style="display:none">
@@ -177,6 +180,12 @@
       </div>
     </div>
   </div>
+
+  <dialog id="sessionReplacedDialog" class="workspace-contact-dialog" aria-labelledby="sessionReplacedTitle" aria-describedby="sessionReplacedHelp">
+    <div class="workspace-dialog-heading"><h2 id="sessionReplacedTitle">当前页面已下线</h2></div>
+    <p id="sessionReplacedHelp">此账号已在其他页面或设备连接。重新连接后，另一端将下线。</p>
+    <button type="button" id="resumeSessionBtn">在此页面重新连接</button>
+  </dialog>
 
   <dialog id="workspaceContactDialog" class="workspace-contact-dialog" aria-labelledby="workspaceContactDialogTitle">
     <div class="workspace-dialog-heading">
@@ -266,11 +275,11 @@
   <script src="js/uid-module.js?v=202612080946"></script>
   <script src="js/message-module.js?v=202612060053"></script>
   <script src="js/session-module.js?v=202612081042"></script>
-  <script src="js/ws-module.js?v=202612042024"></script>
+  <script src="js/ws-module.js?v=202612131627"></script>
   <script src="js/file-upload-module.js?v=202612042024"></script>
   <script src="js/emoji-data.js?v=202609122034"></script>
   <script src="js/emoji-module.js?v=202609122034"></script>
-  <script src="js/chat-workspace-module.js?v=202612081042"></script>
-  <script src="js/script.js?v=202612081042"></script>
+  <script src="js/chat-workspace-module.js?v=202612131415"></script>
+  <script src="js/script.js?v=202612131627"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { ACCOUNT_CHAT_DB_DIR, ACCOUNT_DB_DIR, SESSION_DB_DIR } from '../config/constants.js';
+import { ACCOUNT_DB_DIR, SESSION_DB_DIR } from '../config/constants.js';
 
 const CHALLENGE_TTL = 2 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
@@ -39,6 +39,14 @@ export interface ConversationRecord {
   createdAt: number;
 }
 
+interface Contact {
+  id: string;
+  displayName: string | null;
+  remark: string | null;
+}
+
+type FriendResult = 'sent' | 'pending' | 'incoming' | 'friends' | 'accepted' | 'ignored' | 'missing' | 'invalid' | 'cleaning';
+
 export interface AccountService {
   createChallenge(publicKey: string, ip: string): { challengeId: string; challenge: string; accountId: string; created: boolean } | null;
   verifyChallenge(publicKey: string, challengeId: string, signature: string, ip: string): { accountId: string; sessionToken: string; expiresAt: number } | null;
@@ -50,7 +58,13 @@ export interface AccountService {
   upsertConversation(accountId: string, peerId: string, remark?: string | null, lastMessageTime?: number | null): boolean;
   deleteConversation(accountId: string, peerId: string): boolean;
   updateRemark(accountId: string, peerId: string, remark: string | null): boolean;
-  migrateConversationsFromChatFiles(accountId: string): void;
+  getContacts(id: string): { friends: Contact[]; requests: Contact[] };
+  areFriends(id: string, peer: string): boolean;
+  hasConversation(id: string, peer: string): boolean;
+  deleteFriend(id: string, peer: string): boolean;
+  pendingChatDeletes(): { first: string; second: string }[];
+  finishChatDelete(first: string, second: string): void;
+  handleFriend(id: string, peer: string, action: 'request' | 'accept' | 'ignore'): FriendResult;
   close(): void;
 }
 
@@ -131,6 +145,30 @@ export function createAccountService(): AccountService {
     );
   `);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_account_conversations_account ON account_conversations(account_id, last_message_time DESC);`);
+  // 仅首次升级时将双方均保存的会话转为好友。聊天文件和单边缓存不代表双方同意。
+  db.transaction(() => {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_friendships'").get()) return;
+    db.exec(`
+      ALTER TABLE account_conversations ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE account_friendships (
+        sender TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        recipient TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        requested_at INTEGER NOT NULL,
+        accepted_at INTEGER,
+        CHECK (sender <> recipient),
+        PRIMARY KEY (sender, recipient)
+      );
+      CREATE INDEX idx_friend_recipient ON account_friendships(recipient, sender);
+      CREATE UNIQUE INDEX idx_friend_pair ON account_friendships(min(sender, recipient), max(sender, recipient));
+      INSERT INTO account_friendships
+      SELECT a.account_id, a.peer_id, min(a.created_at, b.created_at), max(a.created_at, b.created_at)
+      FROM account_conversations a
+      JOIN account_conversations b ON b.account_id=a.peer_id AND b.peer_id=a.account_id
+      JOIN accounts x ON x.id=a.account_id JOIN accounts y ON y.id=a.peer_id
+      WHERE a.account_id < a.peer_id;
+    `);
+  }).immediate();
+
   sessionDB.exec(`CREATE TABLE IF NOT EXISTS account_sessions (
     token_hash TEXT PRIMARY KEY,
     account_id TEXT NOT NULL,
@@ -220,7 +258,6 @@ export function createAccountService(): AccountService {
     db.prepare(`INSERT INTO accounts (id, public_key, created_at, last_login_at)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(public_key) DO UPDATE SET last_login_at=excluded.last_login_at`).run(accountId, publicKey, now, now);
-    migrateConversationsFromChatFiles(accountId);
     const token = base64Url(crypto.randomBytes(32));
     const expiresAt = now + SESSION_TTL;
     sessionDB.prepare('INSERT INTO account_sessions (token_hash, account_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
@@ -239,7 +276,7 @@ export function createAccountService(): AccountService {
     }
     // 检查账号是否被禁用
     const account = db.prepare('SELECT disabled FROM accounts WHERE id=?').get(accountId) as { disabled: number } | undefined;
-    if (account && account.disabled) {
+    if (!account || account.disabled) {
       sessionDB.prepare('DELETE FROM account_sessions WHERE account_id=?').run(accountId);
       return false;
     }
@@ -258,7 +295,7 @@ export function createAccountService(): AccountService {
     if (!row || row.expires_at <= Date.now()) return null;
     // 检查账号是否被禁用
     const account = db.prepare('SELECT disabled FROM accounts WHERE id=?').get(row.account_id) as { disabled: number } | undefined;
-    if (account && account.disabled) {
+    if (!account || account.disabled) {
       sessionDB.prepare('DELETE FROM account_sessions WHERE account_id=?').run(row.account_id);
       return null;
     }
@@ -273,7 +310,7 @@ export function createAccountService(): AccountService {
   }
 
   function getConversations(accountId: string): ConversationRecord[] {
-    const rows = db.prepare('SELECT peer_id AS peerId, remark, last_message_time AS lastMessageTime, created_at AS createdAt FROM account_conversations WHERE account_id=? ORDER BY last_message_time DESC, created_at DESC')
+    const rows = db.prepare('SELECT peer_id AS peerId, remark, last_message_time AS lastMessageTime, created_at AS createdAt FROM account_conversations WHERE account_id=? AND hidden=0 ORDER BY last_message_time DESC, created_at DESC')
       .all(accountId) as ConversationRecord[];
     return rows;
   }
@@ -282,7 +319,7 @@ export function createAccountService(): AccountService {
     const existing = db.prepare('SELECT 1 FROM account_conversations WHERE account_id=? AND peer_id=?').get(accountId, peerId);
     const now = Date.now();
     if (existing) {
-      const updates: string[] = [];
+      const updates: string[] = ['hidden=0'];
       const params: (string | number | null)[] = [];
       if (remark !== undefined) {
         updates.push('remark=?');
@@ -292,7 +329,6 @@ export function createAccountService(): AccountService {
         updates.push('last_message_time=?');
         params.push(lastMessageTime);
       }
-      if (updates.length === 0) return true;
       params.push(accountId, peerId);
       db.prepare(`UPDATE account_conversations SET ${updates.join(', ')} WHERE account_id=? AND peer_id=?`).run(...params);
     } else {
@@ -303,7 +339,7 @@ export function createAccountService(): AccountService {
   }
 
   function deleteConversation(accountId: string, peerId: string): boolean {
-    const result = db.prepare('DELETE FROM account_conversations WHERE account_id=? AND peer_id=?').run(accountId, peerId);
+    const result = db.prepare('UPDATE account_conversations SET hidden=1 WHERE account_id=? AND peer_id=?').run(accountId, peerId);
     return result.changes > 0;
   }
 
@@ -320,27 +356,79 @@ export function createAccountService(): AccountService {
     return true;
   }
 
-  function migrateConversationsFromChatFiles(accountId: string): void {
-    const hasAny = db.prepare('SELECT 1 FROM account_conversations WHERE account_id=? LIMIT 1').get(accountId);
-    if (hasAny) return;
-    if (!fs.existsSync(ACCOUNT_CHAT_DB_DIR)) return;
-
-    const now = Date.now();
-    const insert = db.prepare('INSERT OR IGNORE INTO account_conversations (account_id, peer_id, remark, last_message_time, created_at) VALUES (?, ?, ?, ?, ?)');
-
-    for (const file of fs.readdirSync(ACCOUNT_CHAT_DB_DIR)) {
-      if (!file.endsWith('.db')) continue;
-      const base = file.slice(0, -3);
-      const parts = base.split(',');
-      if (parts.length !== 2) continue;
-      const [id1, id2] = parts;
-      if (id1 === accountId) {
-        insert.run(accountId, id2, null, null, now);
-      } else if (id2 === accountId) {
-        insert.run(accountId, id1, null, null, now);
-      }
+  function getContacts(id: string) {
+    const rows = db.prepare(`
+      SELECT a.id, a.display_name AS displayName, c.remark, f.accepted_at AS accepted
+      FROM account_friendships f
+      JOIN accounts a ON a.id = CASE WHEN f.sender=@id THEN f.recipient ELSE f.sender END
+      LEFT JOIN account_conversations c ON c.account_id=@id AND c.peer_id=a.id
+      WHERE f.recipient=@id OR (f.sender=@id AND f.accepted_at IS NOT NULL)
+      ORDER BY f.requested_at DESC
+    `).all({ id }) as (Contact & { accepted: number | null })[];
+    const friends: Contact[] = [], requests: Contact[] = [];
+    for (const { accepted, ...contact } of rows) {
+      (accepted === null ? requests : friends).push(contact);
     }
+    return { friends, requests };
   }
+
+  const findPair = db.prepare(`SELECT sender, accepted_at FROM account_friendships
+    WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)`);
+  function relationship(id: string, peer: string) {
+    return findPair.get(id, peer, peer, id) as { sender: string; accepted_at: number | null } | undefined;
+  }
+
+  function areFriends(id: string, peer: string) {
+    return relationship(id, peer)?.accepted_at != null;
+  }
+
+  function hasConversation(id: string, peer: string) {
+    return !!db.prepare('SELECT 1 FROM account_conversations WHERE account_id=? AND peer_id=? AND hidden=0').get(id, peer);
+  }
+
+  // The job survives a crash between committing the relationship change and unlinking the chat.
+  db.exec(`CREATE TABLE IF NOT EXISTS account_chat_cleanup (
+    first TEXT NOT NULL, second TEXT NOT NULL, PRIMARY KEY (first, second)
+  )`);
+  const deleteFriend = db.transaction((id: string, peer: string) => {
+    if (!/^p_[a-f0-9]{24}$/.test(peer) || !areFriends(id, peer)) return false;
+    db.prepare(`DELETE FROM account_friendships WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)`)
+      .run(id, peer, peer, id);
+    db.prepare(`DELETE FROM account_conversations WHERE (account_id=? AND peer_id=?) OR (account_id=? AND peer_id=?)`)
+      .run(id, peer, peer, id);
+    db.prepare('INSERT INTO account_chat_cleanup VALUES(?,?)').run(...[id, peer].sort());
+    return true;
+  });
+
+  function pendingChatDeletes() {
+    return db.prepare('SELECT first, second FROM account_chat_cleanup').all() as { first: string; second: string }[];
+  }
+
+  function finishChatDelete(first: string, second: string) {
+    db.prepare('DELETE FROM account_chat_cleanup WHERE first=? AND second=?').run(first, second);
+  }
+
+  const handleFriend = db.transaction((id: string, peer: string, action: 'request' | 'accept' | 'ignore'): FriendResult => {
+    if (id === peer || !/^p_[a-f0-9]{24}$/.test(peer) || !getAccount(id)) return 'invalid';
+    const pair = relationship(id, peer);
+    if (pair?.accepted_at != null) return 'friends';
+    if (action !== 'ignore' && !getAccount(peer)) return 'invalid';
+    if (action === 'request') {
+      if (db.prepare('SELECT 1 FROM account_chat_cleanup WHERE first=? AND second=?').get(...[id, peer].sort())) return 'cleaning';
+      if (pair) return pair.sender === id ? 'pending' : 'incoming';
+      db.prepare('INSERT INTO account_friendships(sender,recipient,requested_at) VALUES(?,?,?)').run(id, peer, Date.now());
+      return 'sent';
+    }
+    if (pair?.sender !== peer) return 'missing';
+    if (action === 'ignore') {
+      db.prepare('DELETE FROM account_friendships WHERE sender=? AND recipient=?').run(peer, id);
+      return 'ignored';
+    }
+    db.prepare('UPDATE account_friendships SET accepted_at=? WHERE sender=? AND recipient=?').run(Date.now(), peer, id);
+    upsertConversation(id, peer);
+    upsertConversation(peer, id);
+    return 'accepted';
+  });
 
   const cleanupTimer = setInterval(() => {
     sessionDB.prepare('DELETE FROM account_sessions WHERE expires_at<=?').run(Date.now());
@@ -358,7 +446,13 @@ export function createAccountService(): AccountService {
     upsertConversation,
     deleteConversation,
     updateRemark,
-    migrateConversationsFromChatFiles,
+    getContacts,
+    areFriends,
+    hasConversation,
+    deleteFriend: deleteFriend.immediate,
+    pendingChatDeletes,
+    finishChatDelete,
+    handleFriend: handleFriend.immediate,
     close: () => { clearInterval(cleanupTimer); db.close(); sessionDB.close(); }
   };
 }

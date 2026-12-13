@@ -26,7 +26,7 @@
     }
 
     function isOpen() {
-      return !!(state.ws && state.ws.readyState === WebSocket.OPEN);
+      return state.connectionState === 'connected' && state.ws?.readyState === WebSocket.OPEN;
     }
 
     function clearReconnectTimer() {
@@ -37,7 +37,7 @@
     }
 
     function scheduleReconnect(immediate) {
-      if (reconnectTimer || connectInProgress) return;
+      if (state.connectionState === 'replaced' || reconnectTimer || connectInProgress) return;
       const delay = immediate ? 0 : Math.min(30000, 1000 * Math.pow(2, Math.min(reconnectAttempt, 5)));
       reconnectAttempt++;
       reconnectTimer = setTimeout(() => {
@@ -47,6 +47,7 @@
     }
 
     function ensureConnection(immediate) {
+      if (state.connectionState === 'replaced') return;
       if (isOpen()) {
         // A frozen mobile page can leave a socket object in OPEN state even
         // though the underlying network path is gone.
@@ -122,6 +123,14 @@
 
     function sendAccept(from) {
       return sendJSON({ type: 'accept', from });
+    }
+
+    function sendIgnore(from) {
+      return sendJSON({ type: 'ignore', from });
+    }
+
+    function deleteFriend(peerId) {
+      return sendJSON({ type: 'deleteFriend', peerId });
     }
 
     function sendGetHistory(peerId) {
@@ -237,20 +246,30 @@
 
       socket.onopen = () => {
         if (state.ws !== socket) return;
-        connectInProgress = false;
-        connectionStartedAt = 0;
-        reconnectAttempt = 0;
-        notifyConnectionState('connected');
-        notifyLatency(null);
         const bindPayload = { type: 'bind', uid: state.myId };
         if (state.identityType === 'permanent' && state.accountSessionToken) bindPayload.authToken = state.accountSessionToken;
         socket.send(JSON.stringify(bindPayload));
-        startHeartbeat();
       };
+
+      function handleReplacement() {
+        state.ws = null;
+        connectInProgress = false;
+        connectionStartedAt = 0;
+        clearReconnectTimer();
+        stopHeartbeat();
+        notifyLatency(null);
+        notifyConnectionState('replaced');
+        if (pendingFile?.socket === socket) settleFile(new Error('上传已取消'));
+      }
 
       socket.onmessage = event => {
         if (state.ws !== socket) return;
         const d = JSON.parse(event.data);
+
+        if (d.type === 'sessionReplaced') {
+          handleReplacement();
+          return;
+        }
 
         if (d.type === 'pong') {
           lastPongAt = Date.now();
@@ -262,6 +281,14 @@
         }
 
         if (d.type === 'bindResult') {
+          connectInProgress = false;
+          connectionStartedAt = 0;
+          if (d.success) {
+            reconnectAttempt = 0;
+            notifyConnectionState('connected');
+            notifyLatency(null);
+            startHeartbeat();
+          }
           handlers.onBindResult(d);
           return;
         }
@@ -284,6 +311,16 @@
             return;
           }
           handlers.onError(d);
+          return;
+        }
+
+        if (d.type === 'friendResult') {
+          handlers.onFriendResult(d);
+          return;
+        }
+
+        if (d.type === 'contactDeleted') {
+          handlers.onContactDeleted(d.peer);
           return;
         }
 
@@ -379,7 +416,11 @@
         }
       };
 
-      socket.onclose = () => {
+      socket.onclose = event => {
+        if (state.ws === socket && event.code === 4001) {
+          handleReplacement();
+          return;
+        }
         if (pendingFile?.socket === socket) settleFile(new Error('连接已断开，请重试'));
         if (state.ws !== socket) return;
         connectInProgress = false;
@@ -401,6 +442,8 @@
       isOpen,
       sendRequest,
       sendAccept,
+      sendIgnore,
+      deleteFriend,
       sendGetHistory,
       sendChatMessage,
       sendEditMessage,
